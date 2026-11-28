@@ -207,14 +207,10 @@ export default function Navbar() {
           <NotificationBell audience={role === "manager" ? "manager" : "employee"} />
           <div className="flex min-w-0 shrink-0 items-center gap-1 rounded-full bg-slate-100 py-1 ps-1.5 pe-1 sm:gap-2 sm:ps-3">
             <span
-              className="min-w-0 max-w-24 truncate text-xs font-semibold text-slate-700 max-[500px]:max-w-14 max-[380px]:max-w-10"
-              data-testid="current-user-label"
-              title={session?.name || session?.email || "—"}
+              className="text-[10px] font-medium text-slate-500 max-[500px]:hidden"
+              data-testid="current-user-role"
             >
-              {session?.name || session?.email || "—"}
-              <span className="ms-1.5 text-[10px] font-medium text-slate-500 max-[500px]:hidden">
-                {role === "manager" ? "مدير النظام" : "موظف"}
-              </span>
+              {role === "manager" ? "مدير النظام" : "موظف"}
             </span>
             <Button
               size="icon-sm"

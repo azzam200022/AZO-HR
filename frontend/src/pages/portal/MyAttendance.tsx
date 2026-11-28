@@ -290,10 +290,7 @@ export default function MyAttendance() {
           <p className="text-3xl font-extrabold tabular-nums tracking-tight" data-testid="server-clock">
             {clockLabel}
           </p>
-          <h2 className="mt-2 text-xl font-bold" data-testid="my-name">
-            {me ? me.name : "…"}
-          </h2>
-          <p className="mt-0.5 text-sm text-slate-300">{me?.job_title ?? ""}</p>
+          <p className="mt-2 text-sm text-slate-300">{me?.job_title ?? ""}</p>
           <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-teal-200" data-testid="my-work-location">
             <MapPin className="h-3.5 w-3.5" />
             {myLocation

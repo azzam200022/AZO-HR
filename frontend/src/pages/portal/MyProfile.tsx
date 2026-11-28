@@ -123,7 +123,7 @@ export default function MyProfile() {
           }
           isLoading={currentReportQuery.isLoading}
           adjustmentsPath={`/me/adjustments?cycle=${activeAdjustmentsCycle}`}
-          showIdentity={false}
+          showIdentity={true}
           showAttendanceLog={false}
           showMonthPicker={false}
           showLeaveBalance={false}
