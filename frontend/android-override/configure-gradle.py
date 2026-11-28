@@ -77,13 +77,20 @@ variables_file.write_text(variables, encoding="utf-8")
 
 gradle_file = Path("android/app/build.gradle")
 text = gradle_file.read_text(encoding="utf-8")
+run_id = os.environ.get("GITHUB_RUN_ID", "")
+if not run_id.isdigit() or int(run_id) < 1:
+    raise SystemExit("GITHUB_RUN_ID must be a positive integer")
+version_code = int(run_id) % 2_000_000_000
+if version_code < 1:
+    raise SystemExit("Could not derive a valid Android versionCode from GITHUB_RUN_ID")
+
 run_number = os.environ.get("GITHUB_RUN_NUMBER", "")
 if not run_number.isdigit() or int(run_number) < 1:
     raise SystemExit("GITHUB_RUN_NUMBER must be a positive integer")
 
 text, code_count = re.subn(
     r"(?m)^(\s*versionCode)\s+1\s*$",
-    lambda match: f"{match.group(1)} {run_number}",
+    lambda match: f"{match.group(1)} {version_code}",
     text,
     count=1,
 )
@@ -122,4 +129,4 @@ if needle not in text:
     raise SystemExit("Could not locate the Android release build type")
 text = text.replace(needle, replacement, 1)
 gradle_file.write_text(text, encoding="utf-8")
-print(f"Configured Android versionCode={run_number}, versionName={version_name}")
+print(f"Configured Android versionCode={version_code}, versionName={version_name}")
