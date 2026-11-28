@@ -4,7 +4,7 @@
 1. تأكد من وجود أسرار المستودع: `ANDROID_KEYSTORE_BASE64` و`ANDROID_KEYSTORE_PASSWORD` و`ANDROID_KEY_ALIAS` و`ANDROID_KEY_PASSWORD` (و`FIREBASE_GOOGLE_SERVICES_JSON` للإشعارات).
 2. من GitHub ← Releases ← Draft a new release ← اكتب وسمًا جديدًا مثل `v1.0.0` ثم Publish.
 3. ينتظر بناء «Android APK»، ثم يظهر في صفحة الإصدار ملفان: `azo-v1.0.0.aab` (لـ Google Play) و`azo-v1.0.0.apk` (للتثبيت المباشر).
-4. رقم الإصدار `versionCode` يساوي رقم تشغيل GitHub ويزيد تلقائيًا، ويستهدف التطبيق Android 16 (API 36).
+4. يُشتق `versionCode` من `GITHUB_RUN_ID % 2,000,000,000` ليبقى موحّدًا بين workflows وتحت حد Google Play؛ ويستهدف التطبيق Android 16 (API 36).
 5. **احتفظ بنسخة آمنة من مفتاح التوقيع**؛ فقدانه يمنعك من تحديث التطبيق. فعّل «Play App Signing» عند أول رفع.
 
 ## 2) إنشاء التطبيق ورفعه
