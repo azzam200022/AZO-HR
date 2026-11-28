@@ -56,6 +56,6 @@ async def dashboard():
     )
 
 
-@router.get("/today", response_model=TodayResponse)
+@router.get("/today", response_model=TodayResponse, dependencies=[Depends(require_manager)])
 async def today():
     return TodayResponse(today=today_iso(), now_hhmm=now_time(), now_utc=now_utc())

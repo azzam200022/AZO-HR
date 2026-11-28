@@ -70,6 +70,20 @@ export interface SessionInfo {
   email: string;
   name: string;
   employee_id: string;
+  is_super_admin: boolean;
+}
+
+export interface ManagerAccount {
+  id: string;
+  email: string;
+  name: string;
+  phone: string;
+  organization: string;
+  is_active: boolean;
+  status: "active" | "scheduled" | "expired" | "disabled";
+  valid_from: string | null;
+  valid_until: string | null;
+  created_at: string;
 }
 
 export interface AwayInterval {

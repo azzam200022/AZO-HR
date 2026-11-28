@@ -7,9 +7,10 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from lib.auth import Principal, require_employee
+from lib.auth import MAIN_TENANT_ID, Principal, require_employee
 from lib.db import db
 from lib.notify import notify_manager_event
+from lib.tenancy import tenant_scope
 
 router = APIRouter(tags=["account-deletion"])
 
@@ -85,11 +86,22 @@ async def request_public_deletion(payload: PublicDeletionRequestIn):
     contact = payload.contact.strip()
     match = await db.employees.find_one(
         {"$or": [{"email": {"$regex": f"^{re.escape(contact)}$", "$options": "i"}}, {"phone": contact}]},
-        {"id": 1, "name": 1},
+        {"id": 1, "name": 1, "tenant_id": 1},
     ) if contact else None
-    employee = {"id": match["id"], "name": match.get("name", "")} if match else {"id": "", "name": payload.name.strip()}
-    if match:
-        existing = await db.account_deletion_requests.find_one({"employee_id": match["id"], "status": "pending"})
-        if existing:
-            return DeletionRequestOut(**existing)
-    return await _save(employee, "web", contact, payload.reason.strip())
+    employee = (
+        {
+            "id": match["id"],
+            "name": match.get("name", ""),
+            "tenant_id": match.get("tenant_id", MAIN_TENANT_ID),
+        }
+        if match
+        else {"id": "", "name": payload.name.strip(), "tenant_id": MAIN_TENANT_ID}
+    )
+    with tenant_scope(employee["tenant_id"]):
+        if match:
+            existing = await db.account_deletion_requests.find_one(
+                {"employee_id": match["id"], "status": "pending"}
+            )
+            if existing:
+                return DeletionRequestOut(**existing)
+        return await _save(employee, "web", contact, payload.reason.strip())

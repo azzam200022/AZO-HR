@@ -176,9 +176,22 @@ async def run_shift_reminder_scheduler(index_task=None) -> None:
         except Exception as exc:
             logger.warning("Notification indexes were not ready (%s)", type(exc).__name__)
 
+    from lib.auth import manager_account_is_active
+    from lib.db import db
+    from lib.tenancy import tenant_scope
+
     while True:
         try:
-            await run_shift_reminder_cycle()
+            accounts = await db.users.find({"role": "manager"}).to_list(1000)
+            now = now_local()
+            for account in accounts:
+                tenant_id = account.get("tenant_id") or (
+                    account.get("id") if account.get("is_super_admin") else ""
+                )
+                if not tenant_id or not manager_account_is_active(account, now):
+                    continue
+                with tenant_scope(tenant_id):
+                    await run_shift_reminder_cycle(now)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

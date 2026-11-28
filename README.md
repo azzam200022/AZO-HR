@@ -47,7 +47,9 @@ FastAPI, async throughout.
 
 ### Manager account
 
-Set `MANAGER_EMAIL` and `MANAGER_PASSWORD` in the backend's runtime environment, not in Git. On startup, the backend creates or updates the manager record using the configured email and a bcrypt hash of the password. Only the configured email can sign in as manager. Changing `MANAGER_PASSWORD` takes effect at the next restart. If either variable is missing, manager provisioning is skipped and a warning is logged. You do not need to run `seed.py` just to provision the manager account.
+Set `MANAGER_EMAIL` and `MANAGER_PASSWORD` in the backend's runtime environment, not in Git. On startup, the backend creates or updates the fixed super-admin record using the configured email and a bcrypt hash of the password. Changing `MANAGER_PASSWORD` takes effect at the next restart. If either variable is missing, manager provisioning is skipped and a warning is logged.
+
+The super-admin can create and manage sub-manager accounts at **إدارة المدراء**. Each sub-manager signs in with email and password, may have a start/end activation date, and receives an isolated workspace for employees, locations, attendance, payroll, leave, reports, messages, and notifications. Disabling an account revokes its active sessions; an expired or not-yet-active account is rejected on every request. The existing manager data is assigned to the main workspace by an idempotent startup migration; no records are deleted. Email/password login remains in place; Google OAuth is not enabled.
 
  `python` is the app venv interpreter
 (`/root/.venv/bin/python`); backend deps are pip-installed from

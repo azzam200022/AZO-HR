@@ -17,8 +17,9 @@ ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
 # MongoDB connection
-from lib.db import client, db, ensure_indexes
+from lib.db import client, db, ensure_indexes, migrate_legacy_tenant
 from lib.auth import ensure_manager_account
+from lib.tenancy import TenantScopeMiddleware
 from lib.product_expiry import run_product_expiry_reminder_scheduler
 from lib.shift_reminders import run_shift_reminder_scheduler
 
@@ -27,7 +28,9 @@ from lib.shift_reminders import run_shift_reminder_scheduler
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.index_task = asyncio.create_task(ensure_indexes())  # background: a big index build must not block boot
-    await ensure_manager_account()
+    main_manager = await ensure_manager_account()
+    if main_manager:
+        await migrate_legacy_tenant(main_manager["tenant_id"])
     app.state.shift_reminder_task = asyncio.create_task(
         run_shift_reminder_scheduler(app.state.index_task)
     )
@@ -49,6 +52,7 @@ async def lifespan(app: FastAPI):
 
 # Create the main app without a prefix
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(TenantScopeMiddleware)
 
 # Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
@@ -93,6 +97,7 @@ from routers.messages import router as messages_router
 from routers.notifications import router as notifications_router
 from routers.reports import router as reports_router
 from routers.account_deletion import router as account_deletion_router
+from routers.admin_managers import router as admin_managers_router
 
 api_router.include_router(auth_router)
 api_router.include_router(me_router)
@@ -107,6 +112,7 @@ api_router.include_router(messages_router)
 api_router.include_router(notifications_router)
 api_router.include_router(reports_router)
 api_router.include_router(account_deletion_router)
+api_router.include_router(admin_managers_router)
 
 # Include the router in the main app
 app.include_router(api_router)

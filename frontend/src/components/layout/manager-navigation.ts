@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   MapPin,
   MessageSquare,
+  ShieldCheck,
   Users,
   Wallet,
   type LucideIcon,
@@ -37,6 +38,13 @@ export const MANAGER_SIDEBAR_NAV: ManagerNavItem[] = [
   MANAGER_NAV[5],
   MANAGER_NAV[7],
 ];
+
+export const MANAGER_ADMIN_NAV: ManagerNavItem = {
+  to: "/admin/managers",
+  label: "إدارة المدراء",
+  icon: ShieldCheck,
+  testid: "nav-manager-accounts",
+};
 
 // RTL order: employees, leaves, dashboard, discipline, and attendance.
 export const MANAGER_BOTTOM_NAV: ManagerNavItem[] = [
