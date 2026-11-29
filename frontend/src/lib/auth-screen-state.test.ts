@@ -8,6 +8,7 @@ const authenticatedSession: SessionInfo = {
   email: "employee@example.com",
   name: "موظف",
   employee_id: "employee-1",
+  is_super_admin: false,
 };
 
 const unauthenticatedSession: SessionInfo = {
@@ -16,6 +17,7 @@ const unauthenticatedSession: SessionInfo = {
   email: "",
   name: "",
   employee_id: "",
+  is_super_admin: false,
 };
 
 describe("getAuthScreenState", () => {

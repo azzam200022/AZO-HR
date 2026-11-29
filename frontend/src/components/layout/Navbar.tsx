@@ -34,7 +34,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { MANAGER_SIDEBAR_NAV } from "@/components/layout/manager-navigation";
+import { MANAGER_ADMIN_NAV, MANAGER_SIDEBAR_NAV } from "@/components/layout/manager-navigation";
 import IconClickSoundToggle from "@/components/layout/IconClickSoundToggle";
 
 export default function Navbar() {
@@ -210,7 +210,11 @@ export default function Navbar() {
               className="text-[10px] font-medium text-slate-500 max-[500px]:hidden"
               data-testid="current-user-role"
             >
-              {role === "manager" ? "مدير النظام" : "موظف"}
+              {role === "manager"
+                ? session?.is_super_admin
+                  ? "المدير الرئيسي"
+                  : "مدير فرعي"
+                : "موظف"}
             </span>
             <Button
               size="icon-sm"
@@ -255,7 +259,7 @@ export default function Navbar() {
               <SheetDescription>التنقل بين أقسام الإدارة.</SheetDescription>
             </SheetHeader>
             <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="أقسام الإدارة">
-              {MANAGER_SIDEBAR_NAV.map(({ to, label, icon: Icon, testid }) => (
+              {[...MANAGER_SIDEBAR_NAV, ...(session?.is_super_admin ? [MANAGER_ADMIN_NAV] : [])].map(({ to, label, icon: Icon, testid }) => (
                 <NavLink
                   key={to}
                   to={to}

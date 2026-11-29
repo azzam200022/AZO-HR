@@ -19,6 +19,7 @@ import MyLog from "@/pages/portal/MyLog";
 import MyLeaves from "@/pages/portal/MyLeaves";
 import MyProducts from "@/pages/portal/MyProducts";
 import MyProfile from "@/pages/portal/MyProfile";
+import ManagerAccounts from "@/pages/ManagerAccounts";
 import Login from "@/pages/Login";
 import PrivacyPolicy from "@/pages/public/PrivacyPolicy";
 import DeleteAccount from "@/pages/public/DeleteAccount";
@@ -63,6 +64,12 @@ function SessionUnavailable({ onRetry }: { onRetry: () => void }) {
 function ManagerOnly({ children }: { children: ReactNode }) {
   const { role } = useAuth();
   if (role !== "manager") return <Navigate to="/me" replace />;
+  return <>{children}</>;
+}
+
+function SuperAdminOnly({ children }: { children: ReactNode }) {
+  const { session } = useAuth();
+  if (!session?.is_super_admin) return <Navigate to="/" replace />;
   return <>{children}</>;
 }
 
@@ -159,6 +166,16 @@ function Shell() {
             element={
               <ManagerOnly>
                 <Messages />
+              </ManagerOnly>
+            }
+          />
+          <Route
+            path="/admin/managers"
+            element={
+              <ManagerOnly>
+                <SuperAdminOnly>
+                  <ManagerAccounts />
+                </SuperAdminOnly>
               </ManagerOnly>
             }
           />

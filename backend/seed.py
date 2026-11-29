@@ -1,14 +1,14 @@
 """Idempotent demo seed for the HR app. Run: cd /app/backend && python seed.py"""
 
 import asyncio
-import os
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from lib.auth import hash_password, new_access_code
-from lib.db import db, ensure_indexes
+from lib.auth import ensure_manager_account, new_access_code
+from lib.db import db, ensure_indexes, migrate_legacy_tenant
 from lib.cycle import cycle_label, pay_cycle
 from lib.dates import current_month, today_iso
+from lib.tenancy import tenant_scope
 from models.hr import AttendanceRecord, Employee, LeaveRequest, PayrollItem, WorkLocation
 
 APP_TZ = ZoneInfo("Asia/Riyadh")
@@ -52,25 +52,7 @@ def _is_workday(day: str) -> bool:
     return datetime.strptime(day, "%Y-%m-%d").weekday() not in (4, 5)
 
 
-async def main() -> None:
-    await ensure_indexes()
-
-    # Manager account — the only principal allowed into the management console.
-    email = (os.environ.get("MANAGER_EMAIL") or "").strip().lower()
-    password = os.environ.get("MANAGER_PASSWORD") or ""
-    if email and password:
-        await db.users.update_one(
-            {"email": email},
-            {
-                "$set": {"role": "manager", "password_hash": hash_password(password)},
-                "$setOnInsert": {"created_at": datetime.now(APP_TZ)},
-            },
-            upsert=True,
-        )
-        # Any other manager rows are stale — only the configured email may be manager.
-        await db.users.delete_many({"role": "manager", "email": {"$ne": email}})
-        print(f"manager account ready: {email}")
-
+async def _seed_data() -> None:
     # Backfill the leave quota and the work shift for employees created before those fields.
     await db.employees.update_many(
         {"monthly_leave_quota": {"$exists": False}}, {"$set": {"monthly_leave_quota": 2}}
@@ -165,6 +147,19 @@ async def main() -> None:
         print(f"seeded {len(items)} payroll items (hire-date cycles)")
 
     print("seed done —", await db.employees.count_documents({}), "employees in db")
+
+
+async def main() -> None:
+    await ensure_indexes()
+    manager = await ensure_manager_account()
+    if not manager:
+        raise RuntimeError("MANAGER_EMAIL and MANAGER_PASSWORD must be set before seeding")
+    tenant_id = manager.get("tenant_id")
+    if not tenant_id:
+        raise RuntimeError("The main manager workspace could not be resolved")
+    await migrate_legacy_tenant(tenant_id)
+    with tenant_scope(tenant_id):
+        await _seed_data()
 
 
 if __name__ == "__main__":

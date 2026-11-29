@@ -1,11 +1,7 @@
-"""Authentication & authorization primitives.
+"""Authentication and authorization for the main admin, tenant managers, and employees.
 
-Scope (deliberately minimal): ONE manager account (the email in MANAGER_EMAIL) plus
-employee principals that may only ever reach their OWN records. That is a role layer
-(manager vs employee) + object ownership — no tenancy, no policy engine.
-
-The principal is always derived on the server from the session cookie; the client never
-sends a role or an employee_id for authorization purposes.
+The principal and workspace are re-derived from the server-side session on every request.
+The client never supplies an authoritative role, employee ID, or tenant ID.
 """
 
 import logging
@@ -22,9 +18,11 @@ from pydantic import BaseModel
 from pymongo.errors import DuplicateKeyError
 
 from lib.db import db
+from lib.tenancy import tenant_scope
 
 SESSION_COOKIE = "hr_session"
 SESSION_TTL_DAYS = 14
+MAIN_TENANT_ID = "main-workspace"
 
 logger = logging.getLogger(__name__)
 
@@ -48,23 +46,43 @@ def manager_email() -> str:
     return (os.environ.get("MANAGER_EMAIL") or "").strip().lower()
 
 
-async def ensure_manager_account() -> None:
-    """Provision the sole manager from runtime configuration, never source code."""
+async def ensure_manager_account() -> dict | None:
+    """Provision the fixed super-admin from runtime configuration, never source code."""
     email = manager_email()
     password = os.environ.get("MANAGER_PASSWORD") or ""
     if not email or not password:
         logger.warning("MANAGER_EMAIL and MANAGER_PASSWORD must be set to provision the manager account")
-        return
+        return None
 
     await db.users.update_one(
         {"email": email},
         {
-            "$set": {"role": "manager", "password_hash": hash_password(password)},
-            "$setOnInsert": {"created_at": datetime.now(timezone.utc)},
+            "$set": {
+                "role": "manager",
+                "is_super_admin": True,
+                "is_active": True,
+                "tenant_id": MAIN_TENANT_ID,
+                "password_hash": hash_password(password),
+            },
+            "$setOnInsert": {
+                "id": str(uuid.uuid4()),
+                "name": "مدير النظام",
+                "created_at": datetime.now(timezone.utc),
+            },
         },
         upsert=True,
     )
+    account = await db.users.find_one({"email": email})
+    if not account:
+        return None
+    # Older installations may have created the configured account before user IDs existed.
+    if not account.get("id"):
+        account_id = str(uuid.uuid4())
+        await db.users.update_one({"email": email}, {"$set": {"id": account_id}})
+        account["id"] = account_id
+    account["tenant_id"] = MAIN_TENANT_ID
     logger.info("Manager account provisioned from runtime configuration")
+    return account
 
 
 def new_access_code() -> str:
@@ -84,6 +102,9 @@ class Principal(BaseModel):
     email: str = ""
     employee_id: str = ""  # set for employee principals only
     name: str = ""
+    user_id: str = ""
+    tenant_id: str = ""
+    is_super_admin: bool = False
 
 
 async def create_session(
@@ -92,6 +113,8 @@ async def create_session(
     email: str = "",
     employee_id: str = "",
     device_id: str = "",
+    user_id: str = "",
+    tenant_id: str = "",
 ) -> str:
     token = secrets.token_urlsafe(32)
     now = datetime.now(timezone.utc)
@@ -100,24 +123,32 @@ async def create_session(
         "role": role,
         "email": email,
         "employee_id": employee_id,
+        "user_id": user_id,
+        "tenant_id": tenant_id,
         "device_id": device_id if role == "employee" else "",
         "created_at": now,
         "expires_at": now + timedelta(days=SESSION_TTL_DAYS),
     }
-    if role == "employee":
-        employee_identity = {"role": role, "employee_id": employee_id}
-        # The login is permitted only after the installation has been trusted. Once it
-        # reaches this point, replace the previous session and its notification routes.
-        await db.push_tokens.delete_many(employee_identity)
-        await db.web_push_subscriptions.delete_many(employee_identity)
-        await db.sessions.delete_many(employee_identity)
-        await db.sessions.replace_one(employee_identity, session, upsert=True)
-    else:
-        await db.sessions.insert_one(session)
+    with tenant_scope(tenant_id):
+        if role == "employee":
+            employee_identity = {"role": role, "employee_id": employee_id}
+            # The login is permitted only after the installation has been trusted. Once it
+            # reaches this point, replace the previous session and its notification routes.
+            await db.push_tokens.delete_many(employee_identity)
+            await db.web_push_subscriptions.delete_many(employee_identity)
+            await db.sessions.delete_many(employee_identity)
+            await db.sessions.replace_one(employee_identity, session, upsert=True)
+        else:
+            await db.sessions.insert_one(session)
     return token
 
 
 async def require_trusted_employee_device(employee: dict, device_id: str) -> None:
+    with tenant_scope(employee.get("tenant_id")):
+        await _require_trusted_employee_device_in_scope(employee, device_id)
+
+
+async def _require_trusted_employee_device_in_scope(employee: dict, device_id: str) -> None:
     """Enroll the first installation, or require manager approval to replace it.
 
     Existing employee sessions without a stored installation ID are treated as an
@@ -237,25 +268,79 @@ async def _principal_from_token(token: str | None) -> Principal | None:
             return None
 
     if session["role"] == "manager":
-        # The manager identity is pinned to the configured email — a stale session for a
-        # changed MANAGER_EMAIL is not a manager any more.
-        if (session.get("email") or "").lower() != manager_email():
+        account_query = (
+            {"id": session["user_id"]}
+            if session.get("user_id")
+            else {"email": (session.get("email") or "").lower()}
+        )
+        account = await db.users.find_one({**account_query, "role": "manager"})
+        if not account or not manager_account_is_active(account):
+            await db.sessions.delete_one({"token": token})
             return None
-        return Principal(role="manager", email=session["email"])
+        if account.get("is_super_admin") and account.get("email") != manager_email():
+            await db.sessions.delete_one({"token": token})
+            return None
+        tenant_id = account.get("tenant_id") or (
+            MAIN_TENANT_ID if account.get("is_super_admin") else account.get("id", "")
+        )
+        session_tenant = session.get("tenant_id")
+        if session_tenant and session_tenant != tenant_id:
+            await db.sessions.delete_one({"token": token})
+            return None
+        if not session_tenant:
+            await db.sessions.update_one(
+                {"token": token}, {"$set": {"tenant_id": tenant_id}}
+            )
+        return Principal(
+            role="manager",
+            email=account.get("email", ""),
+            name=account.get("name") or (
+                "مدير النظام" if account.get("is_super_admin") else "مدير"
+            ),
+            user_id=account.get("id", ""),
+            tenant_id=tenant_id,
+            is_super_admin=bool(account.get("is_super_admin")),
+        )
 
     employee = await db.employees.find_one({"id": session.get("employee_id")})
     if not employee or not employee.get("can_login", True) or employee.get("status") != "active":
+        await db.sessions.delete_one({"token": token})
+        return None
+    tenant_id = employee.get("tenant_id", "")
+    if not tenant_id or (session.get("tenant_id") and session["tenant_id"] != tenant_id):
+        await db.sessions.delete_one({"token": token})
         return None
     if employee.get("trusted_device_id") and (
         session.get("device_id") != employee["trusted_device_id"]
     ):
+        await db.sessions.delete_one({"token": token})
         return None
     return Principal(
         role="employee",
         employee_id=employee["id"],
         email=employee.get("email", ""),
         name=employee.get("name", ""),
+        tenant_id=tenant_id,
     )
+
+
+def manager_account_is_active(account: dict, now: datetime | None = None) -> bool:
+    """Return whether a manager is enabled and within their activation window."""
+    if account.get("is_active") is False:
+        return False
+    current = now or datetime.now(timezone.utc)
+    for key, is_expired in (
+        ("valid_from", lambda value: current < value),
+        ("valid_until", lambda value: current >= value),
+    ):
+        value = account.get(key)
+        if not isinstance(value, datetime):
+            continue
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        if is_expired(value):
+            return False
+    return True
 
 
 async def current_principal(hr_session: str | None = Cookie(default=None)) -> Principal:
@@ -277,6 +362,15 @@ async def require_manager(hr_session: str | None = Cookie(default=None)) -> Prin
         raise HTTPException(status_code=401, detail="الجلسة غير صالحة — يرجى تسجيل الدخول")
     if principal.role != "manager":
         raise HTTPException(status_code=403, detail="هذه الصفحة مخصصة لمدير النظام فقط")
+    return principal
+
+
+async def require_super_admin(hr_session: str | None = Cookie(default=None)) -> Principal:
+    principal = await _principal_from_token(hr_session)
+    if not principal:
+        raise HTTPException(status_code=401, detail="الجلسة غير صالحة — يرجى تسجيل الدخول")
+    if principal.role != "manager" or not principal.is_super_admin:
+        raise HTTPException(status_code=403, detail="هذه الخدمة مخصصة للمدير الرئيسي")
     return principal
 
 

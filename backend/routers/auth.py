@@ -6,12 +6,14 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from lib.auth import (
+    MAIN_TENANT_ID,
     SESSION_COOKIE,
     SESSION_TTL_DAYS,
     Principal,
     create_session,
     current_principal,
     destroy_session,
+    manager_account_is_active,
     manager_email,
     optional_principal,
     require_trusted_employee_device,
@@ -170,12 +172,29 @@ async def unregister_push_token(
 async def manager_login(payload: ManagerLogin, response: Response, request: Request):
     email = payload.email.strip().lower()
     account = await db.users.find_one({"email": email, "role": "manager"})
-    # Only the configured manager email may ever hold the manager role.
-    if not account or email != manager_email() or not verify_password(payload.password, account.get("password_hash", "")):
+    if not account or not verify_password(payload.password, account.get("password_hash", "")):
         raise HTTPException(status_code=401, detail=INVALID_MANAGER)
-    token = await create_session("manager", email=email)
+    if not manager_account_is_active(account):
+        raise HTTPException(status_code=403, detail="حساب المدير موقوف أو خارج فترة التفعيل")
+    if account.get("is_super_admin") and email != manager_email():
+        raise HTTPException(status_code=401, detail=INVALID_MANAGER)
+    tenant_id = account.get("tenant_id") or (
+        MAIN_TENANT_ID if account.get("is_super_admin") else account.get("id", "")
+    )
+    token = await create_session(
+        "manager",
+        email=email,
+        user_id=account.get("id", ""),
+        tenant_id=tenant_id,
+    )
     _set_cookie(response, token, request.headers.get("origin"))
-    return SessionInfo(authenticated=True, role="manager", email=email, name="مدير النظام")
+    return SessionInfo(
+        authenticated=True,
+        role="manager",
+        email=email,
+        name=account.get("name") or ("مدير النظام" if account.get("is_super_admin") else "مدير"),
+        is_super_admin=bool(account.get("is_super_admin")),
+    )
 
 
 @router.post("/employee-login", response_model=SessionInfo)
@@ -187,9 +206,17 @@ async def employee_login(payload: EmployeeLogin, response: Response, request: Re
         code = payload.access_code.strip().upper()
         employee = await db.employees.find_one({"access_code": code})
     elif payload.email and payload.password:
-        found = await db.employees.find_one({"email": payload.email.strip().lower()})
-        if found and verify_password(payload.password, found.get("password_hash", "")):
-            employee = found
+        matches = await db.employees.find(
+            {"email": payload.email.strip().lower()}
+        ).to_list(1000)
+        employee = next(
+            (
+                found
+                for found in matches
+                if verify_password(payload.password, found.get("password_hash", ""))
+            ),
+            None,
+        )
     else:
         raise HTTPException(status_code=400, detail="أدخل رمز الدخول أو البريد وكلمة المرور")
 
@@ -206,6 +233,7 @@ async def employee_login(payload: EmployeeLogin, response: Response, request: Re
         email=employee.get("email", ""),
         employee_id=employee["id"],
         device_id=payload.device_id,
+        tenant_id=employee.get("tenant_id", ""),
     )
     _set_cookie(response, token, request.headers.get("origin"))
     return SessionInfo(
@@ -229,6 +257,7 @@ async def whoami(principal: Principal | None = Depends(optional_principal)):
         email=principal.email,
         name=principal.name or ("مدير النظام" if principal.role == "manager" else ""),
         employee_id=principal.employee_id,
+        is_super_admin=principal.is_super_admin,
     )
 
 

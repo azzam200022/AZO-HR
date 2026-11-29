@@ -8,11 +8,14 @@ from dotenv import load_dotenv
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import ASCENDING, DESCENDING, IndexModel
 
+from lib.tenancy import TENANT_COLLECTIONS, TenantScopedDatabase
+
 load_dotenv(Path(__file__).parent.parent / ".env")
 
 mongo_url = os.environ["MONGO_URL"].strip()
 client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ["DB_NAME"]]
+raw_db = client[os.environ["DB_NAME"]]
+db = TenantScopedDatabase(raw_db)
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +68,10 @@ INDEXES: dict[str, list[IndexModel]] = {
         ),
         IndexModel([("expiry_dates.expiry_date", ASCENDING)], name="expiry_date"),
     ],
-    "users": [IndexModel([("email", ASCENDING)], name="email", unique=True)],
+    "users": [
+        IndexModel([("email", ASCENDING)], name="email", unique=True),
+        IndexModel([("id", ASCENDING)], name="user_id"),
+    ],
     "sessions": [
         IndexModel([("token", ASCENDING)], name="token", unique=True),
         IndexModel([("employee_id", ASCENDING)], name="employee"),
@@ -103,3 +109,33 @@ async def ensure_indexes() -> None:
                 await db[collection].create_indexes([model])
             except Exception as exc:  # never block boot on an index; the log line names what to fix
                 logger.error("ensure_indexes(%s.%s): %s", collection, model.document["name"], exc)
+    for collection in TENANT_COLLECTIONS:
+        try:
+            await raw_db[collection].create_index(
+                [("tenant_id", ASCENDING)], name="tenant_id"
+            )
+        except Exception as exc:
+            logger.error("ensure_indexes(%s.tenant_id): %s", collection, type(exc).__name__)
+
+
+async def migrate_legacy_tenant(tenant_id: str) -> int:
+    """Attach records created before workspace support to the configured main manager."""
+    migrated = 0
+    legacy_filter = {
+        "$or": [
+            {"tenant_id": {"$exists": False}},
+            {"tenant_id": None},
+            {"tenant_id": ""},
+        ]
+    }
+    for collection in TENANT_COLLECTIONS:
+        try:
+            result = await raw_db[collection].update_many(
+                legacy_filter, {"$set": {"tenant_id": tenant_id}}
+            )
+            migrated += result.modified_count
+        except Exception as exc:
+            logger.error("tenant migration failed for %s (%s)", collection, type(exc).__name__)
+            raise
+    logger.info("Attached %s legacy HR records to the main manager workspace", migrated)
+    return migrated
