@@ -238,7 +238,12 @@ async def test_departure_inside_grace_does_not_notify_or_count_away_time(monkeyp
     assert returned["_inside"] is True
     assert saved["away_minutes"] == 0
     assert saved["outside_since"] == ""
-    assert saved["away_intervals"] == []
+    assert len(saved["away_intervals"]) == 1
+    interval = saved["away_intervals"][0]
+    assert interval["counting_started_at"] == ""
+    assert interval["returned_at"] == "2026-11-04T10:04:59+03:00"
+    assert interval["ended_by"] == "return"
+    assert interval["minutes"] == 0
     notify.assert_not_awaited()
     returned_notify.assert_not_awaited()
 

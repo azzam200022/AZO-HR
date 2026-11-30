@@ -25,6 +25,12 @@ const STATUS_TONE: Record<AttendanceStatus, string> = {
 
 type CycleSelection = "current" | "previous";
 
+function clockTime(value?: string | null): string {
+  if (!value) return "—";
+  const time = value.includes("T") ? value.slice(11, 16) : value.slice(0, 5);
+  return /^\d{1,2}:\d{2}$/.test(time) ? time : value;
+}
+
 function CycleLog({
   report,
   isLoading,
@@ -119,6 +125,48 @@ function CycleLog({
                           </span>
                         )}
                       </div>
+                      {(record.away_intervals ?? []).length > 0 && (
+                        <div
+                          className="mt-3 rounded-xl border border-amber-100 bg-amber-50/70 p-3"
+                          data-testid={`my-log-departures-${record.id}`}
+                        >
+                          <p className="text-xs font-semibold text-amber-900">مغادرات موقع العمل</p>
+                          <div className="mt-2 space-y-2">
+                            {record.away_intervals.map((interval, index) => {
+                              const endLabel = interval.returned_at
+                                ? `عودة ${clockTime(interval.returned_at)}`
+                                : interval.ended_by === "shift_end"
+                                  ? `أُغلقت عند نهاية الوردية ${clockTime(interval.closed_at)}`
+                                  : interval.ended_by === "check_out"
+                                    ? `أُغلقت عند الانصراف ${clockTime(interval.closed_at)}`
+                                    : "العودة لم تُسجّل بعد";
+                              const detailLabel = interval.minutes > 0
+                                ? `المدة المسجلة خارج الموقع: ${lateLabel(interval.minutes)}`
+                                : interval.counting_started_at === ""
+                                  ? interval.returned_at
+                                    ? "عاد ضمن مهلة السماح؛ لا تُحتسب دقائق خارج الموقع."
+                                    : "مهلة السماح جارية."
+                                  : interval.ended_by === "shift_end" || interval.ended_by === "check_out"
+                                    ? "أُغلقت المغادرة دون دقيقة كاملة محسوبة."
+                                    : interval.returned_at
+                                      ? "لم تُحتسب دقيقة كاملة خارج الموقع."
+                                      : "المغادرة مفتوحة ويجري احتسابها.";
+                              return (
+                                <div
+                                  key={`${record.id}-departure-${index}`}
+                                  className="rounded-lg bg-white/80 px-3 py-2"
+                                  data-testid={`my-log-departure-${record.id}-${index}`}
+                                >
+                                  <p className="text-xs font-semibold text-slate-800">
+                                    مغادرة {clockTime(interval.left_at)} · {endLabel}
+                                  </p>
+                                  <p className="mt-1 text-[11px] text-slate-600">{detailLabel}</p>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </>
                   ) : (
                     <p className="mt-2 text-xs text-slate-500">
