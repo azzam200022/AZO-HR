@@ -8,6 +8,7 @@ import {
   supportsBackgroundLocation,
 } from "@/lib/background-location";
 import { errorText } from "@/lib/format";
+import { rememberCurrentLocationDisclosure } from "@/lib/location-disclosure";
 import {
   getIconClickSoundEnabled,
   saveIconClickSoundEnabled,
@@ -194,6 +195,7 @@ export default function MyProfile() {
       <LocationDisclosureDialog
         open={disclosureOpen}
         onAccept={() => {
+          rememberCurrentLocationDisclosure();
           setDisclosureOpen(false);
           trackingConsentMutation.mutate(true);
         }}
