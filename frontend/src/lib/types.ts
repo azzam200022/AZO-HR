@@ -71,6 +71,7 @@ export interface SessionInfo {
   name: string;
   employee_id: string;
   is_super_admin: boolean;
+  account_deletion_cancelled?: boolean;
 }
 
 export interface ManagerAccount {

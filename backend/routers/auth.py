@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
+from lib.account_deletion import cancel_pending_account_deletion
 from lib.auth import (
     MAIN_TENANT_ID,
     SESSION_COOKIE,
@@ -21,6 +22,7 @@ from lib.auth import (
 )
 from lib.db import db
 from lib.web_push_config import get_web_push_config
+from lib.tenancy import tenant_scope
 from models.auth import EmployeeLogin, LogoutResult, ManagerLogin, SessionInfo
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -235,6 +237,8 @@ async def employee_login(payload: EmployeeLogin, response: Response, request: Re
         device_id=payload.device_id,
         tenant_id=employee.get("tenant_id", ""),
     )
+    with tenant_scope(employee.get("tenant_id")):
+        deletion_cancelled = await cancel_pending_account_deletion(employee)
     _set_cookie(response, token, request.headers.get("origin"))
     return SessionInfo(
         authenticated=True,
@@ -242,6 +246,7 @@ async def employee_login(payload: EmployeeLogin, response: Response, request: Re
         email=employee.get("email", ""),
         name=employee.get("name", ""),
         employee_id=employee["id"],
+        account_deletion_cancelled=deletion_cancelled,
     )
 
 

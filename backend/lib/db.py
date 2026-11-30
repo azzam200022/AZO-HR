@@ -68,6 +68,14 @@ INDEXES: dict[str, list[IndexModel]] = {
         ),
         IndexModel([("expiry_dates.expiry_date", ASCENDING)], name="expiry_date"),
     ],
+    "account_deletion_attempts": [
+        IndexModel([("contact_hash", ASCENDING), ("created_at", DESCENDING)], name="deletion_attempt_window"),
+        IndexModel([("created_at", ASCENDING)], name="deletion_attempt_expiry", expireAfterSeconds=900),
+    ],
+    "account_deletion_requests": [
+        IndexModel([("status", ASCENDING), ("scheduled_for", ASCENDING)], name="deletion_due"),
+        IndexModel([("employee_id", ASCENDING), ("status", ASCENDING)], name="employee_deletion_status"),
+    ],
     "users": [
         IndexModel([("email", ASCENDING)], name="email", unique=True),
         IndexModel([("id", ASCENDING)], name="user_id"),
