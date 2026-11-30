@@ -21,6 +21,10 @@ export default function Login() {
   const onLoggedIn = (session: SessionInfo) => {
     queryClient.setQueryData(["session"], session);
     queryClient.invalidateQueries();
+    if (session.account_deletion_cancelled) {
+      toast.success("تم إلغاء طلب حذف الحساب بعد تسجيل الدخول");
+      return;
+    }
     toast.success(session.role === "manager" ? "أهلاً بك يا مدير النظام" : `أهلاً بك ${session.name}`);
   };
 

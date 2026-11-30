@@ -78,6 +78,9 @@ async def send_message(
         read_by_employee=sender == "employee",
     )
     message_doc = msg.model_dump()
+    if sender == "employee":
+        # Keep a stable owner ID for group messages so account deletion can remove them.
+        message_doc["sender_employee_id"] = employee_id
     if attachment_data is not None:
         message_doc["attachment_data"] = attachment_data
     await db.messages.insert_one(message_doc)

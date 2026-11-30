@@ -19,6 +19,7 @@ load_dotenv(ROOT_DIR / '.env')
 # MongoDB connection
 from lib.db import client, db, ensure_indexes, migrate_legacy_tenant
 from lib.auth import ensure_manager_account
+from lib.account_deletion import run_account_deletion_scheduler
 from lib.tenancy import TenantScopeMiddleware
 from lib.product_expiry import run_product_expiry_reminder_scheduler
 from lib.shift_reminders import run_shift_reminder_scheduler
@@ -37,13 +38,18 @@ async def lifespan(app: FastAPI):
     app.state.product_expiry_reminder_task = asyncio.create_task(
         run_product_expiry_reminder_scheduler(app.state.index_task)
     )
+    app.state.account_deletion_task = asyncio.create_task(
+        run_account_deletion_scheduler(app.state.index_task)
+    )
     yield
     app.state.shift_reminder_task.cancel()
     app.state.product_expiry_reminder_task.cancel()
+    app.state.account_deletion_task.cancel()
     app.state.index_task.cancel()
     await asyncio.gather(
         app.state.shift_reminder_task,
         app.state.product_expiry_reminder_task,
+        app.state.account_deletion_task,
         app.state.index_task,
         return_exceptions=True,
     )

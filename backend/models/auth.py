@@ -30,6 +30,7 @@ class SessionInfo(BaseModel):
     name: str = ""
     employee_id: str = ""
     is_super_admin: bool = False
+    account_deletion_cancelled: bool = False
 
 
 class ManagerAccountCreate(BaseModel):

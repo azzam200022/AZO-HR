@@ -9,39 +9,48 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import PublicLayout, { Section } from "@/pages/public/PublicLayout";
 
+type DeletionRequest = { id: string; status: string; created_at: string; scheduled_for: string };
+
 export default function DeleteAccount() {
-  const [form, setForm] = useState({ name: "", contact: "", reason: "" });
-  const submit = useMutation({ mutationFn: () => apiPost("/public/account-deletion", form) });
+  const [form, setForm] = useState({ contact: "", credential: "", reason: "" });
+  const submit = useMutation({
+    mutationFn: () => apiPost<DeletionRequest>("/public/account-deletion", form),
+    onSuccess: () => setForm((current) => ({ ...current, credential: "" })),
+  });
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
     submit.mutate();
   };
+  const deletionDate = submit.data?.scheduled_for
+    ? new Date(submit.data.scheduled_for).toLocaleDateString("ar-IQ")
+    : "بعد 30 يوماً";
 
   return (
-    <PublicLayout title="طلب حذف الحساب">
-      <Section heading="من داخل التطبيق">
-        <p>افتح AZO HR ← الملف الشخصي ← «حذف الحساب»، ثم أكّد الطلب.</p>
+    <PublicLayout title="طلب حذف حساب AZO HR">
+      <Section heading="يمكنك الطلب دون إعادة تثبيت التطبيق">
+        <p>أرسل الطلب من هذه الصفحة أو من الملف الشخصي داخل AZO HR. نتحقق من ملكية الحساب باستخدام البريد أو الهاتف المسجّل ورمز الدخول أو كلمة المرور. لا تُحفظ بيانات التحقق ضمن الطلب.</p>
+        <p>إذا كانت بيانات الدخول تطابق حسابات لدى أكثر من جهة عمل، أرسل الطلب من التطبيق بعد اختيار الحساب المطلوب.</p>
       </Section>
-      <Section heading="ما الذي يُحذف">
-        <p>قد يشمل الحذف بيانات الحساب وسجلات الموقع والجلسات ورموز الإشعارات بعد مراجعة جهة العمل وتنفيذها للطلب. وقد تحتفظ الجهة بسجلات موارد بشرية إذا أوجب القانون ذلك. مدة تنفيذ الطلب والسجلات التي سيجري الاحتفاظ بها يجب توضيحها في سياسة الخصوصية الخاصة بالجهة.</p>
+      <Section heading="البيانات التي تُحذف">
+        <p>عند اكتمال المهلة، يحذف النظام ملف الحساب وصورته وسجلات الحضور والموقع والإجازات والرواتب والحوافز والخصومات والرسائل ومرفقاتها المرتبطة بالحساب، والرسائل الجماعية القديمة التي يمكن التحقق من صاحبها دون التباس، والمنتجات والإشعارات وجلسات الدخول ورموز الأجهزة والاشتراكات. إذا تعذر تحديد صاحب رسالة قديمة بأمان، تبقى لتجنب حذف رسالة موظف آخر.</p>
       </Section>
-      <Section heading="كيف تتم معالجة الطلب؟">
-        <p>إرسال الطلب لا يحذف البيانات تلقائيًا. يُسجّل الطلب ويُرسل إلى مدير النظام لمراجعة هوية مقدم الطلب وتنفيذ الحذف. لا يُعدّ الحذف مكتملًا عند ظهور رسالة استلام الطلب؛ يكتمل بعد تنفيذ جهة العمل للحذف، مع مراعاة أي سجلات يلزم الاحتفاظ بها نظاميًا.</p>
+      <Section heading="مدة التنفيذ وإلغاء الطلب">
+        <p>يبدأ العدّ التنازلي لمدة 30 يوماً فور التحقق من الطلب. يُرسل إشعار إلى مدير جهة العمل فقط، ولا يحتاج الطلب إلى موافقته. يبقى الحساب متاحاً خلال المهلة؛ تسجيل الدخول بنجاح أو إلغاء الطلب من التطبيق يوقف الحذف. بعد انقضاء المهلة ينفّذ النظام حذف البيانات تلقائياً.</p>
       </Section>
-      <Section heading="أو أرسل الطلب من هنا">
+      <Section heading="إرسال طلب حذف الحساب">
         {submit.isSuccess ? (
           <p className="flex items-center gap-2 rounded-2xl bg-emerald-50 p-4 font-semibold text-emerald-800" data-testid="public-delete-success">
-            <CheckCircle2 className="h-5 w-5" /> تم استلام طلبك وإرساله إلى مدير النظام للمراجعة. هذا التأكيد لا يعني اكتمال الحذف؛ يكتمل بعد تنفيذ جهة العمل للطلب.
+            <CheckCircle2 className="h-5 w-5 shrink-0" /> تم جدولة حذف الحساب تلقائياً في {deletionDate}. أُبلغ المدير فقط. تسجيل الدخول قبل ذلك يلغي الطلب تلقائياً.
           </p>
         ) : (
           <form onSubmit={onSubmit} className="space-y-4" data-testid="public-delete-form">
             <div className="space-y-1.5">
-              <Label htmlFor="del-name">الاسم الكامل</Label>
-              <Input id="del-name" required minLength={2} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} data-testid="public-delete-name-input" />
+              <Label htmlFor="del-contact">البريد أو رقم الهاتف المسجّل</Label>
+              <Input id="del-contact" required minLength={3} maxLength={160} dir="ltr" autoComplete="username" value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} data-testid="public-delete-contact-input" />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="del-contact">البريد أو رقم الهاتف المسجّل</Label>
-              <Input id="del-contact" required minLength={3} dir="ltr" value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} data-testid="public-delete-contact-input" />
+              <Label htmlFor="del-credential">رمز الدخول أو كلمة المرور</Label>
+              <Input id="del-credential" required type="password" autoComplete="current-password" value={form.credential} onChange={(e) => setForm({ ...form, credential: e.target.value })} data-testid="public-delete-credential-input" />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="del-reason">السبب (اختياري)</Label>
@@ -49,7 +58,7 @@ export default function DeleteAccount() {
             </div>
             {submit.isError && <p className="text-rose-700" data-testid="public-delete-error">{errorText(submit.error)}</p>}
             <Button type="submit" disabled={submit.isPending} data-testid="public-delete-submit-btn">
-              إرسال طلب الحذف
+              تحقق وجدول حذف الحساب
             </Button>
           </form>
         )}

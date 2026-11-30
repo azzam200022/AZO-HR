@@ -5,6 +5,7 @@ from pymongo.errors import DuplicateKeyError
 from lib.cycle import CyclePeriod
 
 from lib.auth import Principal, hash_password, new_access_code, require_manager
+from lib.account_deletion import delete_employee_data
 from lib.dates import aware
 from lib.db import db
 from lib.employee_photo import employee_photo_response
@@ -112,20 +113,6 @@ async def update_employee(employee_id: str, payload: EmployeeUpdate):
 
 @router.delete("/{employee_id}", response_model=DeleteResult)
 async def delete_employee(employee_id: str):
-    await _get_employee_or_404(employee_id)
-    await db.employees.delete_one({"id": employee_id})
-    await db.attendance.delete_many({"employee_id": employee_id})
-    await db.leaves.delete_many({"employee_id": employee_id})
-    await db.payroll.delete_many({"employee_id": employee_id})
-    await db.sessions.delete_many({"employee_id": employee_id})
-    await db.push_tokens.delete_many({"employee_id": employee_id})
-    await db.web_push_subscriptions.delete_many({"employee_id": employee_id})
-    await db.device_change_requests.delete_many({"employee_id": employee_id})
-    await db.attendance_archive.delete_many({"employee_id": employee_id})
-    await db.messages.delete_many({"thread": "direct", "employee_id": employee_id})
-    await db.notifications.delete_many({"employee_id": employee_id})
-    await db.account_deletion_requests.update_many(
-        {"employee_id": employee_id},
-        {"$set": {"status": "completed", "name": "", "contact": "", "reason": ""}},
-    )
+    employee = await _get_employee_or_404(employee_id)
+    await delete_employee_data(employee)
     return DeleteResult(id=employee_id, deleted=True)
