@@ -21,6 +21,10 @@ import {
   todayStr,
 } from "@/lib/format";
 import { browserLocationErrorMessage } from "@/lib/browser-location";
+import {
+  hasAcceptedCurrentLocationDisclosure,
+  rememberCurrentLocationDisclosure,
+} from "@/lib/location-disclosure";
 import { onsiteDurationSeconds } from "@/lib/attendance-duration";
 import {
   ATTENDANCE_STATUS_LABELS,
@@ -35,6 +39,7 @@ import {
 } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { CardSection, EmptyState, FadeIn, LoadingBlock, StatusBadge } from "@/components/shared";
+import { LocationDisclosureDialog } from "@/components/LocationDisclosureDialog";
 
 /** Center tab: the punch screen. */
 export default function MyAttendance() {
@@ -68,6 +73,7 @@ export default function MyAttendance() {
     queryFn: () => apiGet<EmployeeReport>("/me/report?cycle=previous"),
   });
   const [payslipCycle, setPayslipCycle] = useState<"current" | "previous">("current");
+  const [locationDisclosureOpen, setLocationDisclosureOpen] = useState(false);
   const payrollQuery = useQuery({
     queryKey: ["me", "payroll", "cycle", payslipCycle],
     queryFn: () => apiGet<PayrollItem[]>(`/me/payroll?cycle=${payslipCycle}`),
@@ -276,6 +282,14 @@ export default function MyAttendance() {
     onError: (error) => toast.error(errorText(error)),
   });
 
+  const handleCheckIn = () => {
+    if (!hasAcceptedCurrentLocationDisclosure()) {
+      setLocationDisclosureOpen(true);
+      return;
+    }
+    checkInMutation.mutate();
+  };
+
   const busy = checkInMutation.isPending || checkOutMutation.isPending;
 
   return (
@@ -316,7 +330,7 @@ export default function MyAttendance() {
             {canCheckIn ? (
               <button
                 type="button"
-                onClick={() => checkInMutation.mutate()}
+                onClick={handleCheckIn}
                 disabled={busy || attendanceQuery.isLoading || trackingConsentQuery.isLoading || !trackingConsent}
                 className="group flex h-32 w-32 flex-col items-center justify-center gap-1 rounded-full bg-teal-500/90 text-white shadow-xl transition-all duration-200 hover:bg-teal-400 active:scale-95 disabled:opacity-60"
                 data-testid="my-checkin-btn"
@@ -545,6 +559,15 @@ export default function MyAttendance() {
           </div>
         )}
       </CardSection>
+      <LocationDisclosureDialog
+        open={locationDisclosureOpen}
+        onAccept={() => {
+          rememberCurrentLocationDisclosure();
+          setLocationDisclosureOpen(false);
+          checkInMutation.mutate();
+        }}
+        onDecline={() => setLocationDisclosureOpen(false)}
+      />
     </FadeIn>
   );
 }
