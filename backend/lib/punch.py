@@ -408,8 +408,21 @@ async def record_presence(
     if inside:
         if doc.get("outside_since") and open_interval:
             if interval_start is None:
-                # Returned before the grace deadline, so this was not a billable departure.
-                intervals.remove(open_interval)
+                # Keep the departure in the audit log, but do not count or notify it during grace.
+                returned_at = observed_local.isoformat(timespec="seconds")
+                open_interval.update(
+                    {
+                        "counting_started_at": "",
+                        "returned_at": returned_at,
+                        "return_lat": lat,
+                        "return_lng": lng,
+                        "return_distance_m": round(distance, 1),
+                        "return_accuracy_m": accuracy_m,
+                        "closed_at": returned_at,
+                        "ended_by": "return",
+                        "minutes": 0,
+                    }
+                )
                 updates.update(
                     {
                         "away_minutes": int(doc.get("away_minutes", 0)),
