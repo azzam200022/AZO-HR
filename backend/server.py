@@ -1,7 +1,9 @@
 import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 import os
@@ -59,6 +61,21 @@ async def lifespan(app: FastAPI):
 # Create the main app without a prefix
 app = FastAPI(lifespan=lifespan)
 app.add_middleware(TenantScopeMiddleware)
+
+
+@app.exception_handler(RequestValidationError)
+async def localized_check_in_validation_error(request, exc):
+    if request.url.path == "/api/me/check-in":
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": (
+                    "بيانات تسجيل الحضور غير صالحة. تحقق من إحداثيات الموقع ودقته "
+                    "ووقت التقاطه ثم أعد المحاولة."
+                )
+            },
+        )
+    return await request_validation_exception_handler(request, exc)
 
 # Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
