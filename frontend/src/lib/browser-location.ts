@@ -1,3 +1,12 @@
+export const MAX_BROWSER_LOCATION_AGE_MS = 30_000;
+export const MAX_BROWSER_FUTURE_SKEW_MS = 5_000;
+
+export function isFreshBrowserLocationFix(timestampMs: number, nowMs = Date.now()): boolean {
+  if (!Number.isFinite(timestampMs) || timestampMs <= 0) return false;
+  const ageMs = nowMs - timestampMs;
+  return ageMs >= -MAX_BROWSER_FUTURE_SKEW_MS && ageMs <= MAX_BROWSER_LOCATION_AGE_MS;
+}
+
 export function browserLocationErrorMessage(code: number): string {
   switch (code) {
     case 1:

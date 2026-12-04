@@ -49,6 +49,9 @@ public class BackgroundLocationService extends Service implements LocationListen
     private static final long UPDATE_INTERVAL_MS = 5_000L;
     private static final long MIN_SEND_INTERVAL_MS = 5_000L;
     private static final long LOCATION_RESTART_AFTER_MS = 60_000L;
+    private static final float MAX_LOCATION_ACCURACY_M = 50f;
+    private static final long MAX_LOCATION_AGE_MS = 30_000L;
+    private static final long MAX_FUTURE_LOCATION_MS = 5_000L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService network = Executors.newSingleThreadExecutor();
@@ -214,6 +217,17 @@ public class BackgroundLocationService extends Service implements LocationListen
     public void onLocationChanged(Location location) {
         if (location == null) return;
         long now = System.currentTimeMillis();
+        long fixAge = now - location.getTime();
+        if (
+            !location.hasAccuracy() ||
+            location.getAccuracy() < 0f ||
+            location.getAccuracy() > MAX_LOCATION_ACCURACY_M ||
+            location.getTime() <= 0L ||
+            fixAge > MAX_LOCATION_AGE_MS ||
+            fixAge < -MAX_FUTURE_LOCATION_MS
+        ) {
+            return;
+        }
         if (now - lastSentAt < MIN_SEND_INTERVAL_MS) return;
         lastSentAt = now;
         try {

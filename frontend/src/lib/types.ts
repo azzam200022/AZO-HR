@@ -151,6 +151,8 @@ export interface AttendanceRecord {
 
 export interface PresenceStatus {
   inside: boolean;
+  location_confident: boolean;
+  state_pending: boolean;
   distance_m: number | null;
   away_minutes: number;
   late_minutes: number;

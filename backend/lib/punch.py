@@ -1,6 +1,7 @@
 """Shared punch logic so the manager console and the employee portal enforce the same
 rules — geofence, shift window, lateness, and time spent away from the site."""
 
+import math
 import os
 from datetime import date as date_type, datetime, time as time_type, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -27,6 +28,35 @@ from lib.shift import (
 from models.hr import AttendanceRecord
 
 DEPARTURE_GRACE_SECONDS = 5 * 60
+MAX_PRESENCE_ACCURACY_M = 50.0
+PRESENCE_ACCURACY_RADIUS_DIVISOR = 3.0
+PRESENCE_STATE_CONFIRMATION_SAMPLES = 2
+PRESENCE_STATE_CONFIRMATION_WINDOW = timedelta(seconds=60)
+MAX_LOCATION_FIX_AGE = timedelta(seconds=30)
+MAX_LOCATION_FUTURE_SKEW = timedelta(seconds=5)
+
+
+def require_fresh_location_timestamp(
+    timestamp_ms: int | None, *, now_ms: float | None = None
+) -> None:
+    """Reject stale/future live fixes without affecting queued offline replay."""
+    if timestamp_ms is None or timestamp_ms <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="وقت التقاط الموقع غير متاح — أعد المحاولة.",
+        )
+    current_ms = (
+        datetime.now(timezone.utc).timestamp() * 1000 if now_ms is None else now_ms
+    )
+    age_ms = current_ms - timestamp_ms
+    if (
+        age_ms > MAX_LOCATION_FIX_AGE.total_seconds() * 1000
+        or age_ms < -MAX_LOCATION_FUTURE_SKEW.total_seconds() * 1000
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="نقطة الموقع قديمة أو أن وقت الجهاز غير متزامن — أعد المحاولة.",
+        )
 
 
 async def _employee_location(employee: dict) -> dict | None:
@@ -61,7 +91,36 @@ async def _attendance_for_shift(
     return None, work_date
 
 
-def _enforce_geofence(location_doc: dict | None, lat: float | None, lng: float | None) -> float | None:
+def _max_reliable_accuracy(radius_m: float) -> float:
+    """Keep the reported uncertainty small relative to the configured work-site radius."""
+    return min(
+        MAX_PRESENCE_ACCURACY_M, max(0.0, radius_m) / PRESENCE_ACCURACY_RADIUS_DIVISOR
+    )
+
+
+def _classify_geofence(
+    distance_m: float, radius_m: float, accuracy_m: float | None
+) -> bool | None:
+    """Return inside/outside only when the entire accuracy circle clears the fence."""
+    if accuracy_m is None or not math.isfinite(accuracy_m) or accuracy_m < 0:
+        return None
+    if accuracy_m > _max_reliable_accuracy(radius_m):
+        return None
+    if distance_m + accuracy_m <= radius_m:
+        return True
+    if distance_m - accuracy_m > radius_m:
+        return False
+    return None
+
+
+def _enforce_geofence(
+    location_doc: dict | None,
+    lat: float | None,
+    lng: float | None,
+    *,
+    accuracy_m: float | None = None,
+    require_accuracy: bool = False,
+) -> float | None:
     if not location_doc:
         return None
     if lat is None or lng is None:
@@ -69,9 +128,25 @@ def _enforce_geofence(location_doc: dict | None, lat: float | None, lng: float |
             status_code=400,
             detail="تسجيل الحضور يتطلب تحديد موقعك الجغرافي — فعّل صلاحية الموقع في المتصفح",
         )
-    distance = haversine_m(lat, lng, location_doc["latitude"], location_doc["longitude"])
+    distance = haversine_m(
+        lat, lng, location_doc["latitude"], location_doc["longitude"]
+    )
     allowed = location_doc.get("radius_m", 150)
-    if distance > allowed:
+    if require_accuracy and accuracy_m is None:
+        raise HTTPException(
+            status_code=400,
+            detail="دقة الموقع غير متاحة — أعد المحاولة في مكان مفتوح.",
+        )
+    if accuracy_m is not None:
+        inside = _classify_geofence(distance, allowed, accuracy_m)
+        if inside is None:
+            raise HTTPException(
+                status_code=400,
+                detail="إشارة الموقع غير دقيقة بما يكفي لتأكيد وجودك داخل النطاق — أعد المحاولة.",
+            )
+    else:
+        inside = distance <= allowed
+    if not inside:
         raise HTTPException(
             status_code=403,
             detail=(
@@ -83,7 +158,13 @@ def _enforce_geofence(location_doc: dict | None, lat: float | None, lng: float |
 
 
 async def punch_in(
-    employee: dict, lat: float | None, lng: float | None, *, notify_manager: bool = True
+    employee: dict,
+    lat: float | None,
+    lng: float | None,
+    *,
+    accuracy_m: float | None = None,
+    require_accuracy: bool = False,
+    notify_manager: bool = True,
 ) -> AttendanceRecord:
     shift_start, shift_end, grace = employee_shift(employee)
     punched_at_local = now_local()
@@ -113,7 +194,13 @@ async def punch_in(
         )
 
     location_doc = await _employee_location(employee)
-    distance = _enforce_geofence(location_doc, lat, lng)
+    distance = _enforce_geofence(
+        location_doc,
+        lat,
+        lng,
+        accuracy_m=accuracy_m,
+        require_accuracy=require_accuracy,
+    )
 
     if await db.attendance.find_one({"employee_id": employee["id"], "date": date}):
         raise HTTPException(status_code=409, detail="تم تسجيل الحضور مسبقاً لهذا اليوم")
@@ -344,29 +431,135 @@ async def record_presence(
     location_doc = await _employee_location(employee)
 
     if not location_doc:
-        updates = {"last_seen": now}
+        updates = {"last_seen": now, "_presence_candidate": {}}
         if event_id and event_timestamp_ms is not None:
             updates["_presence_cursor_ms"] = event_timestamp_ms
         await db.attendance.update_one({"id": doc["id"]}, {"$set": updates})
-        return {**doc, "last_seen": now, "_inside": True, "_distance": None, "_tracking": False}
+        return {
+            **doc,
+            "last_seen": now,
+            "_inside": True,
+            "_distance": None,
+            "_tracking": False,
+            "_location_confident": True,
+            "_state_pending": False,
+        }
 
     if lat is None or lng is None:
         raise HTTPException(status_code=400, detail="تعذر تحديد موقعك الجغرافي")
 
     now = observed_local.strftime("%H:%M")
     distance = haversine_m(lat, lng, location_doc["latitude"], location_doc["longitude"])
-    inside = distance <= location_doc.get("radius_m", 150)
+    radius_m = float(location_doc.get("radius_m", 150))
+    observed_inside = _classify_geofence(distance, radius_m, accuracy_m)
+    current_inside = not bool(doc.get("outside_since"))
+    if event_id and event_timestamp_ms is not None:
+        # A stale or low-quality fix still advances the replay cursor, but never changes
+        # the employee's geofence state.
+        cursor_update = {"_presence_cursor_ms": event_timestamp_ms}
+    else:
+        cursor_update = {}
+
+    if observed_inside is None:
+        updates = {
+            "last_seen": now,
+            "_presence_candidate": {},
+            "_presence_confident": False,
+            "_presence_accuracy_m": accuracy_m,
+            **cursor_update,
+        }
+        await db.attendance.update_one({"id": doc["id"]}, {"$set": updates})
+        fresh = await db.attendance.find_one({"id": doc["id"]})
+        if fresh.get("outside_since"):
+            fresh["away_minutes"] = effective_away_minutes(
+                fresh, now, calendar_date, shift_start, shift_end
+            )
+        return {
+            **fresh,
+            "_inside": current_inside,
+            "_distance": distance,
+            "_tracking": True,
+            "_location_confident": False,
+            "_state_pending": False,
+            "_ignored": True,
+        }
+
+    state_event_local = observed_local
+    state_event_lat = lat
+    state_event_lng = lng
+    state_event_distance = distance
+    state_event_accuracy = accuracy_m
+    candidate = doc.get("_presence_candidate")
+    candidate = candidate if isinstance(candidate, dict) else {}
+
+    if observed_inside != current_inside:
+        candidate_last_at = _parse_local_instant(candidate.get("last_at"))
+        candidate_gap = (
+            observed_local - candidate_last_at if candidate_last_at is not None else None
+        )
+        continues_candidate = (
+            candidate.get("inside") is observed_inside
+            and candidate_gap is not None
+            and timedelta(0) <= candidate_gap <= PRESENCE_STATE_CONFIRMATION_WINDOW
+        )
+        if continues_candidate:
+            candidate = {
+                **candidate,
+                "count": int(candidate.get("count", 1)) + 1,
+                "last_at": observed_local.isoformat(timespec="seconds"),
+            }
+        else:
+            candidate = {
+                "inside": observed_inside,
+                "count": 1,
+                "first_at": observed_local.isoformat(timespec="seconds"),
+                "last_at": observed_local.isoformat(timespec="seconds"),
+            }
+
+        if int(candidate["count"]) < PRESENCE_STATE_CONFIRMATION_SAMPLES:
+            updates = {
+                "last_seen": now,
+                "_presence_candidate": candidate,
+                "_presence_confident": True,
+                "_presence_accuracy_m": accuracy_m,
+                **cursor_update,
+            }
+            await db.attendance.update_one({"id": doc["id"]}, {"$set": updates})
+            fresh = await db.attendance.find_one({"id": doc["id"]})
+            if fresh.get("outside_since"):
+                fresh["away_minutes"] = effective_away_minutes(
+                    fresh, now, calendar_date, shift_start, shift_end
+                )
+            return {
+                **fresh,
+                "_inside": current_inside,
+                "_distance": distance,
+                "_tracking": True,
+                "_location_confident": True,
+                "_state_pending": True,
+            }
+
+        state_event_local = (
+            _parse_local_instant(candidate.get("first_at")) or observed_local
+        )
+
+    updates: dict = {
+        "last_seen": now,
+        "_presence_candidate": {},
+        "_presence_confident": True,
+        "_presence_accuracy_m": accuracy_m,
+        **cursor_update,
+    }
+    inside = observed_inside
+    state_event_now = state_event_local.strftime("%H:%M")
     scheduled_day = is_working_day(attendance_date, employee.get("work_days"))
-    elapsed = minutes_since_start(now, shift_start)
+    elapsed = minutes_since_start(state_event_now, shift_start)
     duration = shift_minutes(shift_start, shift_end)
     within_window = scheduled_day and 0 <= elapsed <= duration
     after_shift = scheduled_day and elapsed > duration
 
-    updates: dict = {"last_seen": now}
     return_alert: tuple[str, float] | None = None
     left_alert: tuple[str, float] | None = None
-    if event_id and event_timestamp_ms is not None:
-        updates["_presence_cursor_ms"] = event_timestamp_ms
     intervals = list(doc.get("away_intervals") or [])
     open_interval = _open_interval(doc, intervals, attendance_date, shift_start, shift_end)
     departure_at = _parse_local_instant(
@@ -388,10 +581,11 @@ async def record_presence(
     if grace_pending and open_interval and departure_at and scheduled_day:
         grace_deadline = departure_at + timedelta(seconds=DEPARTURE_GRACE_SECONDS)
         shift_end_at = _shift_end_local(attendance_date, shift_start, shift_end)
+        grace_check_at = state_event_local if inside else observed_local
         grace_expired = (
-            observed_local >= grace_deadline
+            grace_check_at >= grace_deadline
             if not inside
-            else observed_local > grace_deadline
+            else grace_check_at > grace_deadline
         )
         if grace_expired and grace_deadline <= shift_end_at:
             interval_start = grace_deadline
@@ -409,15 +603,15 @@ async def record_presence(
         if doc.get("outside_since") and open_interval:
             if interval_start is None:
                 # Keep the departure in the audit log, but do not count or notify it during grace.
-                returned_at = observed_local.isoformat(timespec="seconds")
+                returned_at = state_event_local.isoformat(timespec="seconds")
                 open_interval.update(
                     {
                         "counting_started_at": "",
                         "returned_at": returned_at,
-                        "return_lat": lat,
-                        "return_lng": lng,
-                        "return_distance_m": round(distance, 1),
-                        "return_accuracy_m": accuracy_m,
+                        "return_lat": state_event_lat,
+                        "return_lng": state_event_lng,
+                        "return_distance_m": round(state_event_distance, 1),
+                        "return_accuracy_m": state_event_accuracy,
                         "closed_at": returned_at,
                         "ended_by": "return",
                         "minutes": 0,
@@ -434,19 +628,19 @@ async def record_presence(
                 )
             else:
                 shift_end_at = _shift_end_local(attendance_date, shift_start, shift_end)
-                billable_end = min(observed_local, shift_end_at)
+                billable_end = min(state_event_local, shift_end_at)
                 minutes_away = max(
                     0, int((billable_end - interval_start).total_seconds() // 60)
                 )
                 open_interval.update(
                     {
                         "counting_started_at": interval_start.isoformat(timespec="seconds"),
-                        "returned_at": observed_local.isoformat(timespec="seconds"),
-                        "return_lat": lat,
-                        "return_lng": lng,
-                        "return_distance_m": round(distance, 1),
-                        "return_accuracy_m": accuracy_m,
-                        "closed_at": observed_local.isoformat(timespec="seconds"),
+                        "returned_at": state_event_local.isoformat(timespec="seconds"),
+                        "return_lat": state_event_lat,
+                        "return_lng": state_event_lng,
+                        "return_distance_m": round(state_event_distance, 1),
+                        "return_accuracy_m": state_event_accuracy,
+                        "closed_at": state_event_local.isoformat(timespec="seconds"),
                         "ended_by": "return",
                         "minutes": minutes_away,
                     }
@@ -460,11 +654,15 @@ async def record_presence(
                         "away_intervals": intervals,
                     }
                 )
-                return_alert = (now, distance)
+                return_alert = (state_event_now, state_event_distance)
         elif doc.get("outside_since"):
             updates.update(
                 _close_away_interval(
-                    doc, now, shift_start, shift_end, closed_at=observed_local
+                    doc,
+                    state_event_now,
+                    shift_start,
+                    shift_end,
+                    closed_at=state_event_local,
                 )
             )
     elif after_shift and doc.get("outside_since"):
@@ -514,26 +712,26 @@ async def record_presence(
         # A new departure first observed after shift end is recorded at the location heartbeat.
         updates.update(
             {
-                "check_out": now,
-                "check_out_at": observed_local.isoformat(timespec="seconds"),
+                "check_out": state_event_now,
+                "check_out_at": state_event_local.isoformat(timespec="seconds"),
                 "outside_since": "",
                 "outside_since_at": "",
                 "away_started_at": "",
             }
         )
     elif within_window and not doc.get("outside_since"):
-        updates["outside_since"] = now
-        left_at = observed_local.isoformat(timespec="seconds")
+        updates["outside_since"] = state_event_now
+        left_at = state_event_local.isoformat(timespec="seconds")
         updates["outside_since_at"] = left_at
         updates["away_started_at"] = ""
         intervals.append(
             {
                 "left_at": left_at,
                 "counting_started_at": "",
-                "left_lat": lat,
-                "left_lng": lng,
-                "left_distance_m": round(distance, 1),
-                "left_accuracy_m": accuracy_m,
+                "left_lat": state_event_lat,
+                "left_lng": state_event_lng,
+                "left_distance_m": round(state_event_distance, 1),
+                "left_accuracy_m": state_event_accuracy,
                 "returned_at": "",
                 "return_lat": None,
                 "return_lng": None,
@@ -577,4 +775,11 @@ async def record_presence(
             fresh["away_minutes"] = effective_away_minutes(
                 fresh, now, calendar_date, shift_start, shift_end
             )
-    return {**fresh, "_inside": inside, "_distance": distance, "_tracking": True}
+    return {
+        **fresh,
+        "_inside": inside,
+        "_distance": distance,
+        "_tracking": True,
+        "_location_confident": True,
+        "_state_pending": False,
+    }
