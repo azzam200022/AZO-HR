@@ -168,13 +168,17 @@ def test_check_in_accepts_120m_accuracy_and_defaults_legacy_accuracy_safely(monk
         )
         == 0
     )
+
+    # Legacy apps use the previous 50m ceiling when accuracy is absent.
+    monkeypatch.setattr(punch, "haversine_m", lambda *_args: 100)
     assert (
         punch._enforce_geofence(
             location, 0, 0, accuracy_m=None, require_accuracy=True, max_accuracy_m=120
         )
-        == 0
+        == 100
     )
 
+    monkeypatch.setattr(punch, "haversine_m", lambda *_args: 0)
     with pytest.raises(HTTPException) as error:
         punch._enforce_geofence(
             location, 0, 0, accuracy_m=120.1, require_accuracy=True, max_accuracy_m=120
@@ -183,7 +187,7 @@ def test_check_in_accepts_120m_accuracy_and_defaults_legacy_accuracy_safely(monk
     assert "120 مترًا" in error.value.detail
 
     # The conservative legacy default cannot confirm a fix near the fence edge.
-    monkeypatch.setattr(punch, "haversine_m", lambda *_args: 40)
+    monkeypatch.setattr(punch, "haversine_m", lambda *_args: 110)
     with pytest.raises(HTTPException) as error:
         punch._enforce_geofence(
             location, 0, 0, accuracy_m=None, require_accuracy=True, max_accuracy_m=120
