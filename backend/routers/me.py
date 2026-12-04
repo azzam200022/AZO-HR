@@ -24,6 +24,7 @@ from lib.adjustments import cycle_adjustment_query, to_model as adjustment_model
 from lib.messaging import GROUP_THREAD, mark_thread_read, send_message, to_model as message_model
 from lib.notify import notify_manager_event
 from lib.punch import (
+    CHECK_IN_MAX_ACCURACY_M,
     punch_in,
     punch_out,
     record_presence,
@@ -217,6 +218,7 @@ async def my_check_in(payload: SelfPunch, principal: Principal = Depends(require
         payload.lng,
         accuracy_m=payload.accuracy_m,
         require_accuracy=True,
+        max_accuracy_m=CHECK_IN_MAX_ACCURACY_M,
     )
 
 
