@@ -404,7 +404,47 @@ export default function Employees() {
       ) : filtered.length === 0 ? (
         <EmptyState title="لا يوجد موظفون" description="ابدأ بإضافة موظف جديد." />
       ) : (
-        <div className="rounded-2xl border border-slate-200 bg-white shadow-xs">
+        <>
+          <div className="grid gap-3 md:hidden" data-testid="employee-mobile-list">
+            {filtered.map((emp) => (
+              <button
+                key={emp.id}
+                type="button"
+                className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-start shadow-xs transition hover:border-teal-200 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2"
+                onClick={() => {
+                  setReportMonth(currentMonthStr());
+                  setSelectedAdjustmentsCycle("current");
+                  setReportFor(emp);
+                }}
+                aria-label={`عرض تفاصيل الموظف ${emp.name}`}
+                data-testid={`employee-card-${emp.id}`}
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <EmployeeAvatar
+                    name={emp.name}
+                    photoUrl={
+                      emp.has_photo
+                        ? `${getApiOrigin()}/api/employees/${emp.id}/photo`
+                        : undefined
+                    }
+                    testId={`employee-mobile-avatar-${emp.id}`}
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-slate-900">{emp.name}</p>
+                    <p className="mt-0.5 truncate text-xs text-slate-600">{emp.job_title}</p>
+                    <p className="mt-1 text-[11px] font-medium text-teal-700">اضغط لعرض التفاصيل</p>
+                  </div>
+                </div>
+                <StatusBadge
+                  tone={emp.status === "active" ? "green" : "slate"}
+                  label={EMPLOYEE_STATUS_LABELS[emp.status]}
+                  testid={`employee-mobile-status-${emp.id}`}
+                />
+              </button>
+            ))}
+          </div>
+
+          <div className="hidden rounded-2xl border border-slate-200 bg-white shadow-xs md:block">
           <Table>
             <TableHeader>
               <TableRow>
@@ -575,7 +615,8 @@ export default function Employees() {
               ))}
             </TableBody>
           </Table>
-        </div>
+          </div>
+        </>
       )}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
@@ -882,13 +923,138 @@ export default function Employees() {
       </Dialog>
 
       <Dialog open={reportFor !== null} onOpenChange={(open) => !open && setReportFor(null)}>
-        <DialogContent className="max-h-[88vh] max-w-lg overflow-y-auto">
+        <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl overflow-y-auto overscroll-y-contain sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>الملف الشخصي والتقرير الشهري</DialogTitle>
+            <DialogTitle>
+              {reportFor ? `ملف الموظف: ${reportFor.name}` : "الملف الشخصي والتقرير الشهري"}
+            </DialogTitle>
             <DialogDescription>
-              الملف الشخصي والتقرير الشهري، بما فيه الحضور والإجازات والحوافز والخصومات.
+              بيانات الموظف وملخص الحضور والإجازات والحوافز والخصومات.
             </DialogDescription>
           </DialogHeader>
+          {reportFor && (
+            <section
+              className="space-y-4 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4"
+              data-testid="employee-profile-details"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <EmployeeAvatar
+                  name={reportFor.name}
+                  photoUrl={
+                    reportFor.has_photo
+                      ? `${getApiOrigin()}/api/employees/${reportFor.id}/photo`
+                      : undefined
+                  }
+                  testId={`employee-detail-avatar-${reportFor.id}`}
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-bold text-slate-900">{reportFor.name}</p>
+                  <p className="truncate text-xs text-slate-500">{reportFor.job_title}</p>
+                </div>
+                <StatusBadge
+                  tone={reportFor.status === "active" ? "green" : "slate"}
+                  label={EMPLOYEE_STATUS_LABELS[reportFor.status]}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="min-w-0 rounded-xl bg-slate-50 p-3">
+                  <p className="text-[11px] font-medium text-slate-500">رقم الجوال</p>
+                  <p className="mt-1 break-words text-xs font-semibold text-slate-800" dir="ltr">
+                    {reportFor.phone || "غير مسجل"}
+                  </p>
+                </div>
+                <div className="min-w-0 rounded-xl bg-slate-50 p-3">
+                  <p className="text-[11px] font-medium text-slate-500">البريد الإلكتروني</p>
+                  <p className="mt-1 break-all text-xs font-semibold text-slate-800" dir="ltr">
+                    {reportFor.email || "غير مسجل"}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3">
+                  <p className="text-[11px] font-medium text-slate-500">الراتب الأساسي</p>
+                  <p className="mt-1 text-xs font-bold tabular-nums text-slate-900">
+                    {formatIQD(reportFor.base_salary)}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3">
+                  <p className="text-[11px] font-medium text-slate-500">البدلات</p>
+                  <p className="mt-1 text-xs font-bold tabular-nums text-slate-900">
+                    {formatIQD(reportFor.allowances)}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3">
+                  <p className="text-[11px] font-medium text-slate-500">الدوام</p>
+                  <p className="mt-1 text-xs font-bold tabular-nums text-slate-900" dir="ltr">
+                    {shiftLabel(reportFor.shift_start, reportFor.shift_end)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    {workDaysLabel(reportFor.work_days)} · سماح {reportFor.grace_minutes} د
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3">
+                  <p className="text-[11px] font-medium text-slate-500">موقع العمل</p>
+                  <p className="mt-1 text-xs font-semibold text-slate-800">
+                    {reportFor.location_id
+                      ? locationName(reportFor.location_id) || "موقع محذوف"
+                      : "بدون تقييد جغرافي"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-100 bg-teal-50/70 p-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-medium text-teal-800">رمز الدخول</p>
+                  <p className="mt-1 font-mono text-sm font-bold tabular-nums text-teal-900" dir="ltr">
+                    {reportFor.access_code || "—"}
+                    <span className="ms-2 font-sans text-[11px] font-medium">
+                      {reportFor.can_login ? "الدخول مفعّل" : "الدخول معطّل"}
+                    </span>
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => copyCode(reportFor.access_code)}
+                  disabled={!reportFor.access_code}
+                  data-testid={`copy-employee-code-${reportFor.id}`}
+                >
+                  <Copy className="h-4 w-4" />
+                  نسخ الرمز
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    const employee = reportFor;
+                    setReportFor(null);
+                    openEdit(employee);
+                  }}
+                  data-testid={`edit-employee-from-details-${reportFor.id}`}
+                >
+                  <Pencil className="h-4 w-4" />
+                  تعديل
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                  onClick={() => {
+                    const employee = reportFor;
+                    setReportFor(null);
+                    setDeleting(employee);
+                  }}
+                  data-testid={`delete-employee-from-details-${reportFor.id}`}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  حذف
+                </Button>
+              </div>
+            </section>
+          )}
           <EmployeeReportPanel
             report={reportQuery.data}
             isLoading={
@@ -923,6 +1089,8 @@ export default function Employees() {
               </div>
             }
             showSalary
+            showAttendanceLog={false}
+            showIdentity={false}
             testidPrefix="manager-report"
           />
         </DialogContent>
