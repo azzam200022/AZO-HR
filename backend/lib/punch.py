@@ -29,6 +29,8 @@ from models.hr import AttendanceRecord
 
 DEPARTURE_GRACE_SECONDS = 5 * 60
 MAX_PRESENCE_ACCURACY_M = 50.0
+CHECK_IN_MAX_ACCURACY_M = 120.0
+LEGACY_CHECK_IN_DEFAULT_ACCURACY_M = MAX_PRESENCE_ACCURACY_M
 PRESENCE_ACCURACY_RADIUS_DIVISOR = 3.0
 PRESENCE_STATE_CONFIRMATION_SAMPLES = 2
 PRESENCE_STATE_CONFIRMATION_WINDOW = timedelta(seconds=60)
@@ -99,12 +101,21 @@ def _max_reliable_accuracy(radius_m: float) -> float:
 
 
 def _classify_geofence(
-    distance_m: float, radius_m: float, accuracy_m: float | None
+    distance_m: float,
+    radius_m: float,
+    accuracy_m: float | None,
+    *,
+    max_accuracy_m: float | None = None,
 ) -> bool | None:
     """Return inside/outside only when the entire accuracy circle clears the fence."""
     if accuracy_m is None or not math.isfinite(accuracy_m) or accuracy_m < 0:
         return None
-    if accuracy_m > _max_reliable_accuracy(radius_m):
+    accuracy_limit = (
+        _max_reliable_accuracy(radius_m)
+        if max_accuracy_m is None
+        else max_accuracy_m
+    )
+    if accuracy_m > accuracy_limit:
         return None
     if distance_m + accuracy_m <= radius_m:
         return True
@@ -120,6 +131,7 @@ def _enforce_geofence(
     *,
     accuracy_m: float | None = None,
     require_accuracy: bool = False,
+    max_accuracy_m: float | None = None,
 ) -> float | None:
     if not location_doc:
         return None
@@ -133,17 +145,26 @@ def _enforce_geofence(
     )
     allowed = location_doc.get("radius_m", 150)
     if require_accuracy and accuracy_m is None:
-        raise HTTPException(
-            status_code=400,
-            detail="دقة الموقع غير متاحة — أعد المحاولة في مكان مفتوح.",
-        )
+        # Older installed clients omit accuracy. Use the maximum accepted uncertainty,
+        # then apply the same full-circle geofence check as newer clients.
+        accuracy_m = LEGACY_CHECK_IN_DEFAULT_ACCURACY_M
     if accuracy_m is not None:
-        inside = _classify_geofence(distance, allowed, accuracy_m)
+        inside = _classify_geofence(
+            distance,
+            allowed,
+            accuracy_m,
+            max_accuracy_m=max_accuracy_m,
+        )
         if inside is None:
-            raise HTTPException(
-                status_code=400,
-                detail="إشارة الموقع غير دقيقة بما يكفي لتأكيد وجودك داخل النطاق — أعد المحاولة.",
-            )
+            if max_accuracy_m is not None:
+                detail = (
+                    "تعذّر تأكيد وجودك ضمن نطاق موقع العمل بدقة الموقع الحالية؛ "
+                    f"الحد الأقصى لدقة الموقع لتسجيل الحضور {max_accuracy_m:g} مترًا. "
+                    "اقترب من الموقع أو أعد المحاولة من مكان مفتوح."
+                )
+            else:
+                detail = "إشارة الموقع غير دقيقة بما يكفي لتأكيد وجودك داخل النطاق — أعد المحاولة."
+            raise HTTPException(status_code=400, detail=detail)
     else:
         inside = distance <= allowed
     if not inside:
@@ -164,6 +185,7 @@ async def punch_in(
     *,
     accuracy_m: float | None = None,
     require_accuracy: bool = False,
+    max_accuracy_m: float | None = None,
     notify_manager: bool = True,
 ) -> AttendanceRecord:
     shift_start, shift_end, grace = employee_shift(employee)
@@ -200,6 +222,7 @@ async def punch_in(
         lng,
         accuracy_m=accuracy_m,
         require_accuracy=require_accuracy,
+        max_accuracy_m=max_accuracy_m,
     )
 
     if await db.attendance.find_one({"employee_id": employee["id"], "date": date}):
