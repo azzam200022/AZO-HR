@@ -35,6 +35,9 @@ public class BackgroundTrackingPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
     private let locationManager = CLLocationManager()
     private let defaults = UserDefaults.standard
     private let queueLock = NSLock()
+    private let maximumLocationAccuracyM = 50.0
+    private let maximumLocationAgeSeconds: TimeInterval = 30
+    private let maximumFutureLocationSeconds: TimeInterval = 5
     private var permissionCall: CAPPluginCall?
     private var requestedAlwaysUpgrade = false
     private var permissionRequestID = 0
@@ -173,13 +176,19 @@ public class BackgroundTrackingPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
     public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard defaults.bool(forKey: Key.active),
               let location = locations.last,
-              location.horizontalAccuracy >= 0,
               let employeeID = defaults.string(forKey: Key.employeeID),
               !employeeID.isEmpty else {
             return
         }
 
         let now = Date()
+        let fixAge = now.timeIntervalSince(location.timestamp)
+        guard location.horizontalAccuracy >= 0,
+              location.horizontalAccuracy <= maximumLocationAccuracyM,
+              fixAge <= maximumLocationAgeSeconds,
+              fixAge >= -maximumFutureLocationSeconds else {
+            return
+        }
         if let lastAcceptedLocationAt, now.timeIntervalSince(lastAcceptedLocationAt) < 5 {
             return
         }

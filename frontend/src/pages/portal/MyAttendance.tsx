@@ -20,7 +20,10 @@ import {
   shiftLabel,
   todayStr,
 } from "@/lib/format";
-import { browserLocationErrorMessage } from "@/lib/browser-location";
+import {
+  browserLocationErrorMessage,
+  isFreshBrowserLocationFix,
+} from "@/lib/browser-location";
 import { onsiteDurationSeconds } from "@/lib/attendance-duration";
 import {
   ATTENDANCE_STATUS_LABELS,
@@ -225,13 +228,18 @@ export default function MyAttendance() {
   };
 
   const checkInMutation = useMutation({
-    // The geofence is enforced server-side: 403 outside the radius, 400 without a fix.
+    // The server enforces the geofence and rejects fixes whose uncertainty overlaps its edge.
     mutationFn: async () => {
       if (!trackingConsent) {
         throw new Error("فعّل «تتبع الموقع أثناء الدوام» من ملفك الشخصي قبل تسجيل الحضور.");
       }
       await requestBackgroundLocationPermissions();
-      let coords: { lat: number; lng: number } | null = null;
+      let coords: {
+        lat: number;
+        lng: number;
+        accuracy_m: number;
+        location_timestamp_ms: number;
+      } | null = null;
       if (myLocation) {
         if (!window.isSecureContext) {
           throw new Error("تحديد الموقع يتطلب فتح مواردي عبر اتصال آمن HTTPS.");
@@ -239,16 +247,32 @@ export default function MyAttendance() {
         if (!navigator.geolocation) {
           throw new Error("المتصفح لا يدعم تحديد الموقع — لا يمكن تسجيل الحضور في موقع مقيّد");
         }
-        coords = await new Promise<{ lat: number; lng: number }>((resolve, reject) => {
+        coords = await new Promise<{
+          lat: number;
+          lng: number;
+          accuracy_m: number;
+          location_timestamp_ms: number;
+        }>((resolve, reject) => {
           navigator.geolocation.getCurrentPosition(
-            (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+            (pos) => {
+              if (!isFreshBrowserLocationFix(pos.timestamp)) {
+                reject(new Error("إشارة الموقع قديمة — أعد محاولة تسجيل الحضور."));
+                return;
+              }
+              resolve({
+                lat: pos.coords.latitude,
+                lng: pos.coords.longitude,
+                accuracy_m: pos.coords.accuracy,
+                location_timestamp_ms: pos.timestamp,
+              });
+            },
             (error) => {
               const message = supportsBackgroundLocation()
                 ? "تعذر تحديد موقعك في تطبيق الهاتف. تحقق من إذن الموقع وخدمات الموقع ثم أعد المحاولة."
                 : browserLocationErrorMessage(error.code);
               reject(new Error(message));
             },
-            { enableHighAccuracy: true, timeout: 12_000 },
+            { enableHighAccuracy: true, timeout: 12_000, maximumAge: 0 },
           );
         });
       }
@@ -328,11 +352,14 @@ export default function MyAttendance() {
               <>
                 <div className="text-center">
                   <p className="text-xs text-teal-100">
-                    {presence?.tracking && !presence.inside
-                      ? presence.away_started_at
-                        ? "المؤقت متوقف خارج موقع العمل"
-                        : "المؤقت يعمل خلال مهلة السماح"
-                      : "وقت العمل الفعلي"}
+                    {presence?.tracking &&
+                    (!presence.location_confident || presence.state_pending)
+                      ? "جارٍ التحقق من ثبات إشارة الموقع"
+                      : presence?.tracking && !presence.inside
+                        ? presence.away_started_at
+                          ? "المؤقت متوقف خارج موقع العمل"
+                          : "المؤقت يعمل خلال مهلة السماح"
+                        : "وقت العمل الفعلي"}
                   </p>
                   <p className="mt-1 text-2xl font-bold tabular-nums" data-testid="live-duration">
                     {elapsedLabel()}
@@ -390,17 +417,23 @@ export default function MyAttendance() {
             {liveNow && myLocation && presence?.tracking && (
               <div
                 className={
-                  presence.inside
+                  !presence.location_confident || presence.state_pending
+                    ? "rounded-full bg-amber-500/20 px-4 py-1.5 text-xs font-semibold text-amber-100"
+                    : presence.inside
                     ? "rounded-full bg-emerald-500/20 px-4 py-1.5 text-xs font-semibold text-emerald-200"
                     : "rounded-full bg-red-500/25 px-4 py-1.5 text-xs font-semibold text-red-200"
                 }
                 data-testid="presence-status"
               >
-                {presence.inside
-                  ? "داخل موقع العمل"
-                  : presence.away_started_at
-                    ? `خارج موقع العمل — يُحتسب تأخيراً (${lateLabel(presence.away_minutes)})`
-                    : "خارج موقع العمل — مهلة سماح 5 دقائق"}
+                {!presence.location_confident
+                  ? "إشارة الموقع غير دقيقة — تم تجاهل النقطة"
+                  : presence.state_pending
+                    ? "جارٍ تأكيد تغيّر الموقع"
+                    : presence.inside
+                      ? "داخل موقع العمل"
+                      : presence.away_started_at
+                        ? `خارج موقع العمل — يُحتسب تأخيراً (${lateLabel(presence.away_minutes)})`
+                        : "خارج موقع العمل — مهلة سماح 5 دقائق"}
               </div>
             )}
 

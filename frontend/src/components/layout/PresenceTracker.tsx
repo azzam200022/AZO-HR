@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiPost } from "@/lib/api";
+import { isFreshBrowserLocationFix } from "@/lib/browser-location";
 import {
   isBackgroundLocationActive,
   isBackgroundLocationFresh,
@@ -86,9 +87,25 @@ export default function PresenceTracker() {
           });
         });
         if (cancelled) return;
+        if (!isFreshBrowserLocationFix(position.timestamp)) {
+          queryClient.setQueryData<PresenceStatus | null>(
+            ["me", "presence"],
+            (current) =>
+              current
+                ? {
+                    ...current,
+                    location_confident: false,
+                    state_pending: false,
+                  }
+                : current,
+          );
+          return;
+        }
         const status = await apiPost<PresenceStatus>("/me/presence", {
           lat: position.coords.latitude,
           lng: position.coords.longitude,
+          accuracy_m: position.coords.accuracy,
+          location_timestamp_ms: position.timestamp,
         });
         if (cancelled) return;
         queryClient.setQueryData(["me", "presence"], status);

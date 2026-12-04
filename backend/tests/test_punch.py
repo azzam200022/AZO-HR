@@ -39,6 +39,8 @@ finally:
         else:
             sys.modules[module_name] = original
 
+_RAW_RECORD_PRESENCE = punch.record_presence
+
 
 class MemoryCollection:
     def __init__(self, *documents):
@@ -73,6 +75,15 @@ def make_records(monkeypatch, record, employee, clock, today=None):
     monkeypatch.setattr(punch, "today_iso", lambda: today or record["date"])
     monkeypatch.setattr(punch, "now_time", lambda: clock["now"])
     monkeypatch.setattr(punch, "haversine_m", lambda *_args: clock["distance"])
+    # Most accounting tests focus on interval math; dedicated tests exercise the
+    # production two-fix transition rule.
+    monkeypatch.setattr(punch, "PRESENCE_STATE_CONFIRMATION_SAMPLES", 1)
+
+    async def record_presence_with_test_accuracy(*args, **kwargs):
+        kwargs.setdefault("accuracy_m", 5.0)
+        return await _RAW_RECORD_PRESENCE(*args, **kwargs)
+
+    monkeypatch.setattr(punch, "record_presence", record_presence_with_test_accuracy)
     monkeypatch.setattr(punch, "notify_left_site", AsyncMock())
     monkeypatch.setattr(punch, "notify_returned_site", AsyncMock())
     return database
@@ -113,6 +124,249 @@ def test_tracking_consent_is_required_before_employee_self_service():
 
 def test_enabled_tracking_consent_passes_guard():
     punch.require_tracking_consent(employee(background_tracking_consent=True))
+
+
+def test_geofence_requires_a_fix_that_clears_accuracy_and_radius(monkeypatch):
+    location = {
+        "id": "site-1",
+        "name": "موقع العمل",
+        "latitude": 0,
+        "longitude": 0,
+        "radius_m": 150,
+    }
+    monkeypatch.setattr(punch, "haversine_m", lambda *_args: 100)
+
+    assert (
+        punch._enforce_geofence(location, 0, 0, accuracy_m=10, require_accuracy=True)
+        == 100
+    )
+
+    monkeypatch.setattr(punch, "haversine_m", lambda *_args: 145)
+    with pytest.raises(HTTPException) as error:
+        punch._enforce_geofence(location, 0, 0, accuracy_m=10, require_accuracy=True)
+    assert error.value.status_code == 400
+
+    monkeypatch.setattr(punch, "haversine_m", lambda *_args: 500)
+    with pytest.raises(HTTPException) as error:
+        punch._enforce_geofence(location, 0, 0, accuracy_m=10, require_accuracy=True)
+    assert error.value.status_code == 403
+
+
+def test_live_location_timestamp_rejects_missing_stale_and_future_fixes():
+    now_ms = 1_800_000_000_000
+
+    punch.require_fresh_location_timestamp(now_ms - 30_000, now_ms=now_ms)
+    punch.require_fresh_location_timestamp(now_ms + 5_000, now_ms=now_ms)
+
+    for timestamp_ms in (None, now_ms - 30_001, now_ms + 5_001):
+        with pytest.raises(HTTPException) as error:
+            punch.require_fresh_location_timestamp(timestamp_ms, now_ms=now_ms)
+        assert error.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_presence_without_accuracy_never_changes_geofence_state(monkeypatch):
+    clock = {"now": "10:00", "distance": 500}
+    record = attendance_record()
+    staff = employee()
+    database = make_records(monkeypatch, record, staff, clock)
+
+    result = await _RAW_RECORD_PRESENCE(staff, 0, 0)
+
+    assert result["_ignored"] is True
+    assert result["_location_confident"] is False
+    assert result["_inside"] is True
+    assert database.attendance.documents[0]["outside_since"] == ""
+
+
+@pytest.mark.asyncio
+async def test_uncertainty_band_does_not_flip_inside_or_outside(monkeypatch):
+    clock = {"now": "10:00", "distance": 145}
+    record = attendance_record()
+    staff = employee()
+    database = make_records(monkeypatch, record, staff, clock)
+
+    result = await punch.record_presence(staff, 0, 0, accuracy_m=10)
+
+    assert result["_ignored"] is True
+    assert result["_location_confident"] is False
+    assert result["_inside"] is True
+    assert database.attendance.documents[0]["outside_since"] == ""
+
+
+@pytest.mark.asyncio
+async def test_presence_requires_two_reliable_fixes_to_confirm_departure(monkeypatch):
+    clock = {"now": "10:00", "distance": 500}
+    record = attendance_record()
+    staff = employee()
+    database = make_records(monkeypatch, record, staff, clock)
+    monkeypatch.setattr(punch, "PRESENCE_STATE_CONFIRMATION_SAMPLES", 2)
+    zone = ZoneInfo("Asia/Baghdad")
+    departed_at = datetime(2026, 11, 4, 10, 0, tzinfo=zone)
+
+    first = await punch.record_presence(
+        staff,
+        33.3152,
+        44.3661,
+        observed_at=departed_at,
+        event_id="outside-1",
+        accuracy_m=10,
+    )
+    assert first["_inside"] is True
+    assert first["_state_pending"] is True
+    assert database.attendance.documents[0]["outside_since"] == ""
+
+    confirmed = await punch.record_presence(
+        staff,
+        33.3153,
+        44.3662,
+        observed_at=departed_at + timedelta(seconds=10),
+        event_id="outside-2",
+        accuracy_m=10,
+    )
+
+    saved = database.attendance.documents[0]
+    assert confirmed["_inside"] is False
+    assert confirmed["_state_pending"] is False
+    assert saved["outside_since"] == "10:00"
+    assert saved["away_intervals"][0]["left_at"] == "2026-11-04T10:00:00+03:00"
+    assert saved["away_intervals"][0]["left_lat"] == 33.3153
+
+
+@pytest.mark.asyncio
+async def test_single_location_spike_is_cleared_by_the_next_inside_fix(monkeypatch):
+    clock = {"now": "10:00", "distance": 500}
+    record = attendance_record()
+    staff = employee()
+    database = make_records(monkeypatch, record, staff, clock)
+    monkeypatch.setattr(punch, "PRESENCE_STATE_CONFIRMATION_SAMPLES", 2)
+    zone = ZoneInfo("Asia/Baghdad")
+    spike_at = datetime(2026, 11, 4, 10, 0, tzinfo=zone)
+
+    await punch.record_presence(
+        staff, 0, 0, observed_at=spike_at, event_id="spike", accuracy_m=10
+    )
+    clock["distance"] = 100
+    result = await punch.record_presence(
+        staff,
+        0,
+        0,
+        observed_at=spike_at + timedelta(seconds=10),
+        event_id="back-inside",
+        accuracy_m=10,
+    )
+
+    saved = database.attendance.documents[0]
+    assert result["_inside"] is True
+    assert result["_state_pending"] is False
+    assert saved["outside_since"] == ""
+    assert saved.get("away_intervals", []) == []
+
+
+@pytest.mark.asyncio
+async def test_presence_requires_two_reliable_fixes_to_confirm_return(monkeypatch):
+    left_at = "2026-11-04T10:00:00+03:00"
+    record = attendance_record(
+        outside_since="10:00",
+        outside_since_at=left_at,
+        away_started_at="2026-11-04T10:05:00+03:00",
+        away_intervals=[
+            {
+                "left_at": left_at,
+                "counting_started_at": "2026-11-04T10:05:00+03:00",
+                "left_lat": 0,
+                "left_lng": 0,
+                "left_distance_m": 500,
+                "left_accuracy_m": 5,
+                "returned_at": "",
+                "return_lat": None,
+                "return_lng": None,
+                "return_distance_m": None,
+                "return_accuracy_m": None,
+                "closed_at": "",
+                "ended_by": "",
+                "minutes": 0,
+            }
+        ],
+    )
+    clock = {"now": "10:25", "distance": 100}
+    staff = employee()
+    database = make_records(monkeypatch, record, staff, clock)
+    monkeypatch.setattr(punch, "PRESENCE_STATE_CONFIRMATION_SAMPLES", 2)
+    zone = ZoneInfo("Asia/Baghdad")
+    returned_at = datetime(2026, 11, 4, 10, 25, tzinfo=zone)
+
+    first = await punch.record_presence(
+        staff,
+        0,
+        0,
+        observed_at=returned_at,
+        event_id="inside-1",
+        accuracy_m=10,
+    )
+    assert first["_inside"] is False
+    assert first["_state_pending"] is True
+    assert database.attendance.documents[0]["outside_since"] == "10:00"
+
+    confirmed = await punch.record_presence(
+        staff,
+        0,
+        0,
+        observed_at=returned_at + timedelta(seconds=10),
+        event_id="inside-2",
+        accuracy_m=10,
+    )
+
+    saved = database.attendance.documents[0]
+    assert confirmed["_inside"] is True
+    assert saved["outside_since"] == ""
+    assert saved["away_minutes"] == 20
+    assert saved["away_intervals"][0]["returned_at"] == "2026-11-04T10:25:00+03:00"
+
+
+@pytest.mark.asyncio
+async def test_return_before_grace_is_not_charged_when_confirmation_arrives_later(
+    monkeypatch,
+):
+    clock = {"now": "10:00", "distance": 500}
+    record = attendance_record()
+    staff = employee()
+    database = make_records(monkeypatch, record, staff, clock)
+    monkeypatch.setattr(punch, "PRESENCE_STATE_CONFIRMATION_SAMPLES", 2)
+    zone = ZoneInfo("Asia/Baghdad")
+    departed_at = datetime(2026, 11, 4, 10, 0, tzinfo=zone)
+
+    await punch.record_presence(
+        staff, 0, 0, observed_at=departed_at, event_id="left-1", accuracy_m=10
+    )
+    await punch.record_presence(
+        staff,
+        0,
+        0,
+        observed_at=departed_at + timedelta(seconds=10),
+        event_id="left-2",
+        accuracy_m=10,
+    )
+    clock["distance"] = 100
+    returned_at = departed_at + timedelta(minutes=4, seconds=50)
+    await punch.record_presence(
+        staff, 0, 0, observed_at=returned_at, event_id="return-1", accuracy_m=10
+    )
+    result = await punch.record_presence(
+        staff,
+        0,
+        0,
+        observed_at=departed_at + timedelta(minutes=5, seconds=4),
+        event_id="return-2",
+        accuracy_m=10,
+    )
+
+    saved = database.attendance.documents[0]
+    assert result["_inside"] is True
+    assert saved["away_minutes"] == 0
+    assert saved["outside_since"] == ""
+    assert saved["away_intervals"][0]["returned_at"] == "2026-11-04T10:04:50+03:00"
+    assert saved["away_intervals"][0]["counting_started_at"] == ""
 
 
 @pytest.mark.asyncio

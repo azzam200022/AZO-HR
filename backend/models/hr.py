@@ -202,6 +202,8 @@ class SelfPunch(BaseModel):
 
     lat: float | None = None
     lng: float | None = None
+    accuracy_m: float | None = Field(default=None, ge=0, le=10000)
+    location_timestamp_ms: int | None = Field(default=None, ge=0)
 
 
 class TrackingConsent(BaseModel):
@@ -663,6 +665,8 @@ class PresenceStatus(BaseModel):
     """Live geofence state for the open punch of the day."""
 
     inside: bool
+    location_confident: bool = True
+    state_pending: bool = False
     distance_m: float | None = None
     away_minutes: int = 0
     late_minutes: int = 0

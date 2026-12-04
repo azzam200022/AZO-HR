@@ -23,7 +23,13 @@ from lib.message_attachments import message_attachment_response
 from lib.adjustments import cycle_adjustment_query, to_model as adjustment_model
 from lib.messaging import GROUP_THREAD, mark_thread_read, send_message, to_model as message_model
 from lib.notify import notify_manager_event
-from lib.punch import punch_in, punch_out, record_presence, require_tracking_consent
+from lib.punch import (
+    punch_in,
+    punch_out,
+    record_presence,
+    require_fresh_location_timestamp,
+    require_tracking_consent,
+)
 from lib.product_expiry import expiry_status
 from lib.reports import build_report, leave_balance
 from lib.shift import effective_away_minutes, employee_shift, is_working_day, late_minutes
@@ -203,7 +209,15 @@ async def my_attendance(principal: Principal = Depends(require_employee)):
 async def my_check_in(payload: SelfPunch, principal: Principal = Depends(require_employee)):
     employee = await _my_employee(principal)
     require_tracking_consent(employee)
-    return await punch_in(employee, payload.lat, payload.lng)
+    if payload.lat is not None or payload.lng is not None:
+        require_fresh_location_timestamp(payload.location_timestamp_ms)
+    return await punch_in(
+        employee,
+        payload.lat,
+        payload.lng,
+        accuracy_m=payload.accuracy_m,
+        require_accuracy=True,
+    )
 
 
 @router.post("/check-out", response_model=AttendanceRecord)
@@ -219,11 +233,19 @@ async def my_presence(payload: SelfPunch, principal: Principal = Depends(require
     """Location heartbeat while punched in — leaving the site accrues away minutes."""
     employee = await _my_employee(principal)
     require_tracking_consent(employee)
-    doc = await record_presence(employee, payload.lat, payload.lng)
+    require_fresh_location_timestamp(payload.location_timestamp_ms)
+    doc = await record_presence(
+        employee,
+        payload.lat,
+        payload.lng,
+        accuracy_m=payload.accuracy_m,
+    )
     late = int(doc.get("late_minutes", 0))
     away = int(doc.get("away_minutes", 0))
     return PresenceStatus(
         inside=bool(doc.get("_inside", True)),
+        location_confident=bool(doc.get("_location_confident", True)),
+        state_pending=bool(doc.get("_state_pending", False)),
         distance_m=round(doc["_distance"], 1) if doc.get("_distance") is not None else None,
         away_minutes=away,
         late_minutes=late,
