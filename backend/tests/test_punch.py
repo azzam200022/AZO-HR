@@ -152,6 +152,49 @@ def test_geofence_requires_a_fix_that_clears_accuracy_and_radius(monkeypatch):
     assert error.value.status_code == 403
 
 
+def test_check_in_accepts_120m_accuracy_and_defaults_legacy_accuracy_safely(monkeypatch):
+    location = {
+        "id": "site-1",
+        "name": "موقع العمل",
+        "latitude": 0,
+        "longitude": 0,
+        "radius_m": 150,
+    }
+    monkeypatch.setattr(punch, "haversine_m", lambda *_args: 0)
+
+    assert (
+        punch._enforce_geofence(
+            location, 0, 0, accuracy_m=120, require_accuracy=True, max_accuracy_m=120
+        )
+        == 0
+    )
+    assert (
+        punch._enforce_geofence(
+            location, 0, 0, accuracy_m=None, require_accuracy=True, max_accuracy_m=120
+        )
+        == 0
+    )
+
+    with pytest.raises(HTTPException) as error:
+        punch._enforce_geofence(
+            location, 0, 0, accuracy_m=120.1, require_accuracy=True, max_accuracy_m=120
+        )
+    assert error.value.status_code == 400
+    assert "120 مترًا" in error.value.detail
+
+    # The conservative legacy default cannot confirm a fix near the fence edge.
+    monkeypatch.setattr(punch, "haversine_m", lambda *_args: 40)
+    with pytest.raises(HTTPException) as error:
+        punch._enforce_geofence(
+            location, 0, 0, accuracy_m=None, require_accuracy=True, max_accuracy_m=120
+        )
+    assert error.value.status_code == 400
+    assert "الموقع" in error.value.detail
+
+    # Continuous tracking keeps its original strict 50m/radius-relative filter.
+    assert punch._classify_geofence(0, 150, 60) is None
+
+
 def test_live_location_timestamp_rejects_missing_stale_and_future_fixes():
     now_ms = 1_800_000_000_000
 
