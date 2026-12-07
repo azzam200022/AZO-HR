@@ -62,7 +62,7 @@ const scoreTone = (score: number) =>
 const FILTER_LABELS: Record<string, string> = {
   all: "كل المستويات",
   excellent: "التزام ممتاز (٩٠٪+)",
-  delayed: "لديهم تأخير أو خصم",
+  delayed: "لديهم غياب أو تأخير أو خصم",
 };
 
 export default function Discipline() {
@@ -94,7 +94,7 @@ export default function Discipline() {
     const matchesCommitment =
       commitmentFilter === "all" ||
       (commitmentFilter === "excellent" && row.days_present > 0 && row.score >= 90) ||
-      (commitmentFilter === "delayed" && (row.total_late_minutes > 0 || row.deduction > 0));
+      (commitmentFilter === "delayed" && (row.absent_days > 0 || row.total_late_minutes > 0 || row.deduction > 0));
     return matchesSearch && matchesCommitment;
   });
 
@@ -107,7 +107,7 @@ export default function Discipline() {
     <FadeIn>
       <PageHeader
         title="تقرير الانضباط"
-        description={`ترتيب الموظفين حسب الالتزام بمواعيد الدوام خلال ${monthLabel(month)}.`}
+        description={`ترتيب الموظفين حسب الأقل غياباً ثم الأقل تأخيراً خلال ${monthLabel(month)}.`}
         testid="discipline-title"
         action={
           <Input
@@ -138,7 +138,7 @@ export default function Discipline() {
           <SelectContent>
             <SelectItem value="all">كل المستويات</SelectItem>
             <SelectItem value="excellent">التزام ممتاز (٩٠٪+)</SelectItem>
-            <SelectItem value="delayed">لديهم تأخير أو خصم</SelectItem>
+            <SelectItem value="delayed">لديهم غياب أو تأخير أو خصم</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -152,6 +152,16 @@ export default function Discipline() {
           <p className="text-lg font-bold text-slate-900" data-testid="discipline-top-employee">
             {rows.find((r) => r.days_present > 0)?.name ?? "—"}
           </p>
+          {(() => {
+            const top = rows.find((r) => r.days_present > 0);
+            if (!top) return null;
+            return (
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                {top.absent_days === 0 ? "بدون غياب" : `${formatNumber(top.absent_days)} غياب`} •{" "}
+                {top.total_late_minutes === 0 ? "بدون تأخير" : lateLabel(top.total_late_minutes)}
+              </p>
+            );
+          })()}
         </div>
         <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
           <p className="flex items-center gap-1.5 text-xs text-slate-500">
@@ -239,11 +249,22 @@ export default function Discipline() {
                     )}
                   </div>
 
-                  <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs">
+                  <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs sm:grid-cols-4">
                     <div>
                       <span className="block text-[11px] text-slate-500">الحضور</span>
                       <span className="font-bold tabular-nums text-slate-800">
                         {formatNumber(row.days_present)} يوم
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[11px] text-slate-500">الغياب</span>
+                      <span
+                        className={cn(
+                          "font-bold tabular-nums",
+                          row.absent_days > 0 ? "text-rose-700" : "text-emerald-700",
+                        )}
+                      >
+                        {row.absent_days > 0 ? `${formatNumber(row.absent_days)} يوم` : "لا غياب"}
                       </span>
                     </div>
                     <div>
@@ -287,7 +308,7 @@ export default function Discipline() {
                 <TableRow>
                   <TableHead>الترتيب</TableHead>
                   <TableHead>الموظف</TableHead>
-                  <TableHead>الحضور والتأخير</TableHead>
+                  <TableHead>الغياب والتأخير</TableHead>
                   <TableHead>درجة الالتزام</TableHead>
                   <TableHead className="text-end">إجراءات</TableHead>
                 </TableRow>
@@ -328,18 +349,27 @@ export default function Discipline() {
                       <TableCell>
                         <div className="space-y-0.5 text-xs tabular-nums">
                           <p className="font-semibold text-slate-800">
-                            {formatNumber(row.days_present)} يوم حضور
-                            {row.late_days > 0 && (
-                              <span className="ms-2 text-amber-700">
-                                • {lateLabel(row.total_late_minutes)}
+                            <span className={row.absent_days > 0 ? "text-rose-700" : "text-emerald-700"}>
+                              {row.absent_days > 0
+                                ? `${formatNumber(row.absent_days)} يوم غياب`
+                                : "لا غياب"}
+                            </span>
+                            <span className="ms-2 text-slate-500">
+                              • {formatNumber(row.days_present)} حضور
+                            </span>
+                          </p>
+                          <p className="text-[11px]">
+                            <span className={row.total_late_minutes > 0 ? "text-amber-700 font-semibold" : "text-slate-500"}>
+                              {row.total_late_minutes > 0
+                                ? `تأخير: ${lateLabel(row.total_late_minutes)}`
+                                : "بدون تأخير"}
+                            </span>
+                            {row.deduction > 0 && (
+                              <span className="ms-2 font-semibold text-rose-700">
+                                • خصم: {formatIQD(row.deduction)}
                               </span>
                             )}
                           </p>
-                          {row.deduction > 0 && (
-                            <p className="font-semibold text-rose-700">
-                              خصم: {formatIQD(row.deduction)}
-                            </p>
-                          )}
                         </div>
                       </TableCell>
                       <TableCell>
@@ -466,6 +496,17 @@ export default function Discipline() {
                   <p className="text-[11px] text-slate-500">أيام الحضور</p>
                   <p className="mt-1 text-sm font-bold tabular-nums text-slate-900">
                     {formatNumber(activeDetailsRow.days_present)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="text-[11px] text-slate-500">أيام الغياب</p>
+                  <p
+                    className={cn(
+                      "mt-1 text-sm font-bold tabular-nums",
+                      activeDetailsRow.absent_days > 0 ? "text-rose-700" : "text-emerald-700",
+                    )}
+                  >
+                    {formatNumber(activeDetailsRow.absent_days)}
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-white p-3">
