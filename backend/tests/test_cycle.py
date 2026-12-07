@@ -1,4 +1,4 @@
-from lib.cycle import report_cycle_bounds
+from lib.cycle import employee_pay_cycles, report_cycle_bounds
 from lib.adjustments import cycle_adjustment_query
 
 
@@ -46,3 +46,11 @@ def test_cycle_adjustment_query_uses_saved_cycle_and_legacy_date_fallback():
         "cycle_start": {"$in": ["", None]},
         "date": {"$gte": "2026-10-20", "$lte": "2026-11-19"},
     }
+
+
+def test_employee_pay_cycles_lists_cycles_newest_first_until_anchor():
+    employee = {"hire_date": "2024-05-15", "payroll_cycle_start": "2026-09-20"}
+    assert employee_pay_cycles(employee, "2026-11-14", limit=12) == [
+        ("2026-10-20", "2026-11-19"),
+        ("2026-09-20", "2026-10-19"),
+    ]

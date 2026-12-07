@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { BadgeCheck, FileSpreadsheet, Gift, Pencil, Trash2 } from "lucide-react";
+import { BadgeCheck, CalendarRange, FileSpreadsheet, Gift, Pencil, Trash2 } from "lucide-react";
+
 import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api";
 import {
   currentMonthStr,
@@ -16,6 +17,7 @@ import {
   PAYROLL_STATUS_LABELS,
   type Adjustment,
   type Employee,
+  type EmployeePayrollCycle,
   type GenerateResult,
   type PayrollItem,
   type PayrollStatus,
@@ -49,6 +51,12 @@ import {
   StatusBadge,
 } from "@/components/shared";
 
+const CYCLE_STATUS_TEXT: Record<EmployeePayrollCycle["status"], string> = {
+  unpaid: "غير مدفوعة",
+  draft: "مسوّدة",
+  paid: "تم اعتماد الدفع",
+};
+
 export default function Payroll() {
   const queryClient = useQueryClient();
   const [month, setMonth] = useState(currentMonthStr());
@@ -58,7 +66,9 @@ export default function Payroll() {
   const [adjustForm, setAdjustForm] = useState<{ kind: "bonus" | "deduction"; amount: string; reason: string }>(
     { kind: "bonus", amount: "", reason: "" },
   );
-  const [paying, setPaying] = useState<PayrollItem | null>(null);
+  const [payDialogOpen, setPayDialogOpen] = useState(false);
+  const [payEmployeeId, setPayEmployeeId] = useState("");
+  const [payCycleStart, setPayCycleStart] = useState("");
 
   const itemsQuery = useQuery({
     queryKey: ["payroll", month],
@@ -68,9 +78,24 @@ export default function Payroll() {
     queryKey: ["employees"],
     queryFn: () => apiGet<Employee[]>("/employees"),
   });
+
   const items = itemsQuery.data ?? [];
   const employees = employeesQuery.data ?? [];
+  const activeEmployees = employees.filter((e) => e.status === "active");
   const employeeName = (id: string) => employees.find((e) => e.id === id)?.name ?? "—";
+
+  const cyclesQuery = useQuery({
+    queryKey: ["payroll", "cycles", payEmployeeId],
+    queryFn: () => apiGet<EmployeePayrollCycle[]>(`/payroll/cycles/${payEmployeeId}`),
+    enabled: payDialogOpen && Boolean(payEmployeeId),
+  });
+
+  const cycles = cyclesQuery.data ?? [];
+  const effectiveCycleStart =
+    payCycleStart && cycles.some((c) => c.cycle_start === payCycleStart)
+      ? payCycleStart
+      : (cycles.find((c) => c.status !== "paid") ?? cycles[0])?.cycle_start ?? "";
+  const selectedCycle = cycles.find((c) => c.cycle_start === effectiveCycleStart) ?? null;
 
   const generateMutation = useMutation({
     mutationFn: () => apiPost<GenerateResult>("/payroll/generate", { month }),
@@ -99,6 +124,26 @@ export default function Payroll() {
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       setEditing(null);
       toast.success("تم تحديث بند المسير");
+    },
+    onError: (error) => toast.error(errorText(error)),
+  });
+
+  const payCycleMutation = useMutation({
+    mutationFn: ({ employeeId, cycleStart }: { employeeId: string; cycleStart: string }) =>
+      apiPost<PayrollItem>("/payroll/pay-cycle", {
+        employee_id: employeeId,
+        cycle_start: cycleStart,
+      }),
+    onSuccess: (paidItem) => {
+      queryClient.invalidateQueries({ queryKey: ["payroll"] });
+      queryClient.invalidateQueries({ queryKey: ["payroll", "cycles", paidItem.employee_id] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      setPayDialogOpen(false);
+      toast.success(
+        `تم اعتماد دفع راتب ${employeeName(paidItem.employee_id)} للدورة ${fmtDate(
+          paidItem.cycle_start,
+        )} ← ${fmtDate(paidItem.cycle_end)} وإرسال إشعار الاستلام للموظف`,
+      );
     },
     onError: (error) => toast.error(errorText(error)),
   });
@@ -175,6 +220,18 @@ export default function Payroll() {
     });
   };
 
+  const openPayDialog = (employeeId?: string, cycleStart?: string) => {
+    const fallbackEmployeeId = employeeId || activeEmployees[0]?.id || employees[0]?.id || "";
+    setPayEmployeeId(fallbackEmployeeId);
+    setPayCycleStart(cycleStart ?? "");
+    setPayDialogOpen(true);
+  };
+
+  const selectableEmployees =
+    payEmployeeId && !activeEmployees.some((e) => e.id === payEmployeeId)
+      ? employees
+      : activeEmployees;
+
   return (
     <FadeIn>
       <PageHeader
@@ -190,6 +247,15 @@ export default function Payroll() {
               className="w-40"
               data-testid="payroll-month-input"
             />
+            <Button
+              variant="outline"
+              onClick={() => openPayDialog()}
+              disabled={employees.length === 0}
+              data-testid="payroll-pay-employee-btn"
+            >
+              <BadgeCheck className="h-4 w-4" />
+              دفع راتب موظف
+            </Button>
             <Button
               onClick={() => generateMutation.mutate()}
               disabled={generateMutation.isPending}
@@ -228,7 +294,7 @@ export default function Payroll() {
       ) : items.length === 0 ? (
         <EmptyState
           title="لا يوجد مسير لهذا الشهر"
-          description="اضغط «توليد المسير» لإنشاء بنود رواتب جميع الموظفين النشِطين."
+          description="اضغط «توليد المسير» لإنشاء بنود رواتب جميع الموظفين النشِطين، أو اضغط «دفع راتب موظف» لتحديد دورة موظف واعتماد دفعها."
         />
       ) : (
         <div className="rounded-2xl border border-slate-200 bg-white shadow-xs">
@@ -324,11 +390,22 @@ export default function Payroll() {
                     {formatIQD(item.net)}
                   </TableCell>
                   <TableCell>
-                    <StatusBadge
-                      tone={item.status === "paid" ? "indigo" : "amber"}
-                      label={PAYROLL_STATUS_LABELS[item.status]}
-                      testid={`payroll-status-${item.id}`}
-                    />
+                    <div className="flex flex-col items-start gap-1">
+                      <StatusBadge
+                        tone={item.status === "paid" ? "green" : "amber"}
+                        label={PAYROLL_STATUS_LABELS[item.status]}
+                        testid={`payroll-status-${item.id}`}
+                      />
+                      {item.status === "paid" && (
+                        <span
+                          className="text-[10px] font-medium text-emerald-700"
+                          data-testid={`payroll-cycle-approved-${item.id}`}
+                        >
+                          هذه الدورة تم اعتماد الدفع لها
+                          {item.paid_at ? ` • ${fmtDate(item.paid_at)}` : ""}
+                        </span>
+                      )}
+                    </div>
                   </TableCell>
                   <TableCell className="text-end">
                     <div className="flex items-center justify-end gap-1.5">
@@ -354,19 +431,30 @@ export default function Payroll() {
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => setPaying(item)}
+                          onClick={() => openPayDialog(item.employee_id, item.cycle_start)}
                           data-testid={`payroll-mark-paid-btn-${item.id}`}
                         >
                           <BadgeCheck className="h-4 w-4" />
-                          اعتماد الدفع
+                          دفع
                         </Button>
                       ) : (
-                        <span
-                          className="text-[11px] text-slate-500"
-                          data-testid={`payroll-archived-${item.id}`}
-                        >
-                          تمت التسوية • أُرشف {formatNumber(item.archived_days)} يوم حضور
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="text-[11px] text-slate-500"
+                            data-testid={`payroll-archived-${item.id}`}
+                          >
+                            أُرشف {formatNumber(item.archived_days)} يوم
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openPayDialog(item.employee_id, item.cycle_start)}
+                            data-testid={`payroll-pay-cycle-btn-${item.id}`}
+                          >
+                            <CalendarRange className="h-3.5 w-3.5" />
+                            الدورات
+                          </Button>
+                        </div>
                       )}
                     </div>
                   </TableCell>
@@ -388,7 +476,6 @@ export default function Payroll() {
               كل بند يحتاج سبباً مذكوراً، ويظهر للموظف في مسير راتبه.
             </DialogDescription>
           </DialogHeader>
-
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="space-y-2">
               <Label htmlFor="adj-kind">النوع *</Label>
@@ -428,7 +515,6 @@ export default function Payroll() {
               data-testid="adjustment-reason-input"
             />
           </div>
-
           <div className="max-h-40 space-y-1.5 overflow-y-auto" data-testid="adjustment-history">
             {(adjustmentsQuery.data ?? []).length === 0 ? (
               <p className="text-xs text-slate-500">لا توجد بنود سابقة لهذا الموظف.</p>
@@ -470,7 +556,6 @@ export default function Payroll() {
               ))
             )}
           </div>
-
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setAdjusting(null)} data-testid="adjustment-close-btn">
               إغلاق
@@ -486,39 +571,169 @@ export default function Payroll() {
         </DialogContent>
       </Dialog>
 
-      {/* Paying settles the cycle — say so before it happens */}
-      <Dialog open={paying !== null} onOpenChange={(open) => !open && setPaying(null)}>
-        <DialogContent className="max-w-md">
+      {/* Cycle-based payment approval dialog */}
+      <Dialog open={payDialogOpen} onOpenChange={setPayDialogOpen}>
+        <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>اعتماد دفع الراتب</DialogTitle>
+            <DialogTitle>اعتماد دفع الراتب حسب دورة الموظف</DialogTitle>
             <DialogDescription>
-              {paying
-                ? paying.cycle_start
-                  ? `سيتم اعتماد راتب ${employeeName(paying.employee_id)} للدورة ${fmtDate(
-                      paying.cycle_start,
-                    )} ← ${fmtDate(paying.cycle_end)}.`
-                  : `سيتم اعتماد راتب ${employeeName(paying.employee_id)}.`
-                : ""}
+              اختر الموظف وحدد الدورة لعرض تاريخها وصافي الراتب قبل اعتماد الدفع.
             </DialogDescription>
           </DialogHeader>
-          <p className="rounded-lg bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-800">
-            بعد الاعتماد تُؤرشف سجلات حضور هذه الدورة وتختفي من السجل الجاري، وتُقفل حوافزها
-            وخصوماتها. الدورة التالية تبدأ من الصفر، ويبقى تقرير الدورة المؤرشفة قابلاً للعرض.
-          </p>
+
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="pay-employee-select">الموظف</Label>
+              <select
+                id="pay-employee-select"
+                value={payEmployeeId}
+                onChange={(e) => {
+                  setPayEmployeeId(e.target.value);
+                  setPayCycleStart("");
+                }}
+                className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+                data-testid="pay-employee-select"
+              >
+                {selectableEmployees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="pay-cycle-select">تحديد دورة الموظف</Label>
+              {cyclesQuery.isLoading ? (
+                <LoadingBlock className="h-10" />
+              ) : cyclesQuery.isError ? (
+                <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  تعذّر تحميل دورات الموظف.
+                </p>
+              ) : cycles.length === 0 ? (
+                <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                  لا توجد دورات متاحة لهذا الموظف.
+                </p>
+              ) : (
+                <select
+                  id="pay-cycle-select"
+                  value={effectiveCycleStart}
+                  onChange={(e) => setPayCycleStart(e.target.value)}
+                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+                  data-testid="pay-cycle-select"
+                >
+                  {cycles.map((cycle) => (
+                    <option key={cycle.cycle_start} value={cycle.cycle_start}>
+                      {cycle.is_current ? "الدورة الحالية" : "دورة سابقة"}:{" "}
+                      {fmtDate(cycle.cycle_start)} ← {fmtDate(cycle.cycle_end)} (
+                      {CYCLE_STATUS_TEXT[cycle.status]})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {selectedCycle && (
+              <div
+                className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5"
+                data-testid="pay-cycle-details"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-700">
+                      {selectedCycle.is_current ? "الدورة الحالية للموظف" : "دورة الموظف"}
+                    </p>
+                    <p
+                      className="mt-0.5 text-sm font-bold tabular-nums text-slate-900"
+                      dir="ltr"
+                      data-testid="pay-cycle-dates"
+                    >
+                      {fmtDate(selectedCycle.cycle_start)} ← {fmtDate(selectedCycle.cycle_end)}
+                    </p>
+                  </div>
+                  <StatusBadge
+                    tone={
+                      selectedCycle.status === "paid"
+                        ? "green"
+                        : selectedCycle.status === "draft"
+                          ? "amber"
+                          : "slate"
+                    }
+                    label={CYCLE_STATUS_TEXT[selectedCycle.status]}
+                    testid="pay-cycle-status-badge"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
+                  <div className="rounded-lg bg-white px-2.5 py-2">
+                    <span className="block text-[11px] text-slate-500">الأساسي</span>
+                    <span className="font-bold tabular-nums text-slate-900">
+                      {formatIQD(selectedCycle.base_salary)}
+                    </span>
+                  </div>
+                  <div className="rounded-lg bg-white px-2.5 py-2">
+                    <span className="block text-[11px] text-slate-500">البدلات والحوافز</span>
+                    <span className="font-bold tabular-nums text-emerald-700">
+                      {formatIQD(selectedCycle.allowances + selectedCycle.bonus_total)}
+                    </span>
+                  </div>
+                  <div className="rounded-lg bg-white px-2.5 py-2">
+                    <span className="block text-[11px] text-slate-500">الاستقطاعات والخصومات</span>
+                    <span className="font-bold tabular-nums text-rose-700">
+                      {formatIQD(
+                        selectedCycle.deductions +
+                          selectedCycle.adjustment_deductions +
+                          selectedCycle.late_deduction +
+                          selectedCycle.absence_deduction,
+                      )}
+                    </span>
+                  </div>
+                  <div className="col-span-2 rounded-lg bg-teal-50 px-3 py-2 sm:col-span-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-teal-800">الصافي للدورة</span>
+                      <span className="text-sm font-bold tabular-nums text-teal-900" data-testid="pay-cycle-net">
+                        {formatIQD(selectedCycle.net)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {selectedCycle.status === "paid" ? (
+                  <p
+                    className="rounded-lg bg-emerald-50 px-3 py-2.5 text-xs font-medium leading-relaxed text-emerald-800"
+                    data-testid="pay-cycle-already-paid"
+                  >
+                    هذه الدورة تم اعتماد الدفع لها
+                    {selectedCycle.paid_at ? ` بتاريخ ${fmtDate(selectedCycle.paid_at)}` : ""}
+                    ، وتمت أرشفة {formatNumber(selectedCycle.archived_days)} يوم حضور.
+                  </p>
+                ) : (
+                  <p className="rounded-lg bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-800">
+                    بعد الاعتماد تُؤرشف سجلات حضور هذه الدورة وتُقفل حوافزها وخصوماتها، ويظهر لديك
+                    اعتماد الدفع لهذه الدورة كما يصل للموظف إشعار الموافقة والاستلام.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
           <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setPaying(null)} data-testid="pay-cancel-btn">
-              إلغاء
+            <Button variant="outline" onClick={() => setPayDialogOpen(false)} data-testid="pay-cancel-btn">
+              {selectedCycle?.status === "paid" ? "إغلاق" : "إلغاء"}
             </Button>
             <Button
               onClick={() =>
-                paying &&
-                updateMutation.mutate({ id: paying.id, body: { status: "paid" } }, { onSuccess: () => setPaying(null) })
+                selectedCycle &&
+                payCycleMutation.mutate({
+                  employeeId: payEmployeeId,
+                  cycleStart: selectedCycle.cycle_start,
+                })
               }
-              disabled={updateMutation.isPending}
+              disabled={!selectedCycle || selectedCycle.status === "paid" || payCycleMutation.isPending}
               data-testid="pay-confirm-btn"
             >
               <BadgeCheck className="h-4 w-4" />
-              اعتماد وتسوية الدورة
+              اعتماد دفع هذه الدورة
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -48,3 +48,25 @@ def cycle_label(start: str) -> str:
 
 def date_range_query(start: str, end: str) -> dict:
     return {"date": {"$gte": start, "$lte": end}}
+
+
+def employee_pay_cycles(
+    employee: dict,
+    on: str | None = None,
+    limit: int = 12,
+) -> list[tuple[str, str]]:
+    """Return up to `limit` pay cycles for `employee`, newest first, ending at `on`'s cycle."""
+    if limit <= 0:
+        return []
+    reference = on or today_iso()
+    cycles: list[tuple[str, str]] = []
+    start, end = pay_cycle(employee, reference)
+    cycles.append((start, end))
+    while len(cycles) < limit:
+        prev_reference = (date.fromisoformat(start) - timedelta(days=1)).isoformat()
+        prev_start, prev_end = pay_cycle(employee, prev_reference)
+        if prev_start == start:
+            break
+        cycles.append((prev_start, prev_end))
+        start = prev_start
+    return cycles
