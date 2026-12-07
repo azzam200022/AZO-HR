@@ -4,13 +4,16 @@ import { toast } from "sonner";
 import { Plus, Trash2 } from "lucide-react";
 import { apiDelete, apiGet, apiPost } from "@/lib/api";
 import { durationLabel, errorText, fmtDate, formatNumber, lateLabel, todayStr } from "@/lib/format";
+import { resolveActiveCycleSelection, type CycleMode } from "@/lib/employee-cycles";
 import {
   ATTENDANCE_STATUS_LABELS,
   type AttendanceRecord,
   type Employee,
+  type EmployeeCycleSummary,
   type EmployeeReport,
   type TodayResponse,
 } from "@/lib/types";
+import { CycleSwitcher } from "@/components/CycleSwitcher";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -50,7 +53,8 @@ export default function Attendance() {
   const [dateFilter, setDateFilter] = useState(todayStr());
   const [employeeFilter, setEmployeeFilter] = useState("all");
   const [viewMode, setViewMode] = useState<"day" | "cycle">("day");
-  const [cycleFilter, setCycleFilter] = useState<"current" | "previous">("current");
+  const [cycleFilter, setCycleFilter] = useState<CycleMode>("current");
+  const [selectedPreviousStart, setSelectedPreviousStart] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [deleting, setDeleting] = useState<AttendanceRecord | null>(null);
   const [form, setForm] = useState({
@@ -79,28 +83,34 @@ export default function Attendance() {
     queryFn: () => apiGet<Employee[]>("/employees"),
   });
   const employees = employeesQuery.data ?? [];
-  const currentCycleQuery = useQuery({
-    queryKey: ["attendance", "employee-cycle-report", employeeFilter, "current"],
+  const employeeCyclesQuery = useQuery({
+    queryKey: ["attendance", "employee-cycles", employeeFilter],
     enabled: viewMode === "cycle" && employeeFilter !== "all",
     queryFn: () =>
-      apiGet<EmployeeReport>(`/employees/${encodeURIComponent(employeeFilter)}/report?cycle=current`),
+      apiGet<EmployeeCycleSummary[]>(`/employees/${encodeURIComponent(employeeFilter)}/cycles?limit=7`),
   });
-  const previousCycleQuery = useQuery({
-    queryKey: ["attendance", "employee-cycle-report", employeeFilter, "previous"],
-    enabled: viewMode === "cycle" && employeeFilter !== "all",
-    queryFn: () =>
-      apiGet<EmployeeReport>(`/employees/${encodeURIComponent(employeeFilter)}/report?cycle=previous`),
-  });
-  const currentAttendance = currentCycleQuery.data?.attendance;
-  const previousAttendance = previousCycleQuery.data?.attendance;
-  const hasPreviousCycle = Boolean(
-    currentAttendance &&
-      previousAttendance &&
-      previousAttendance.cycle_start !== currentAttendance.cycle_start &&
-      previousAttendance.cycle_end >= (currentCycleQuery.data?.employee.hire_date ?? ""),
+  const cycleSelection = resolveActiveCycleSelection(
+    employeeCyclesQuery.data,
+    cycleFilter,
+    selectedPreviousStart,
   );
-  const activeCycle = cycleFilter === "previous" && hasPreviousCycle ? "previous" : "current";
-  const cycleQuery = activeCycle === "previous" ? previousCycleQuery : currentCycleQuery;
+  const targetCycleStart = cycleSelection.activeCycle?.cycle_start ?? "";
+  const cycleQuery = useQuery({
+    queryKey: [
+      "attendance",
+      "employee-cycle-report",
+      employeeFilter,
+      cycleSelection.activeMode,
+      targetCycleStart,
+    ],
+    enabled: viewMode === "cycle" && employeeFilter !== "all",
+    queryFn: () =>
+      apiGet<EmployeeReport>(
+        cycleSelection.activeMode === "previous" && targetCycleStart
+          ? `/employees/${encodeURIComponent(employeeFilter)}/report?cycle_start=${encodeURIComponent(targetCycleStart)}`
+          : `/employees/${encodeURIComponent(employeeFilter)}/report?cycle=current`,
+      ),
+  });
   const cycleReport = cycleQuery.data;
 
   const recordsQuery = useQuery({
@@ -242,41 +252,26 @@ export default function Attendance() {
         {viewMode === "cycle" && employeeFilter !== "all" && (
           <div className="space-y-1">
             <Label className="text-xs text-slate-500">الدورة الشهرية</Label>
-            <div className="flex gap-1" role="group" aria-label="اختيار دورة الموظف">
-              <Button
-                type="button"
-                size="sm"
-                variant={activeCycle === "current" ? "default" : "outline"}
-                aria-pressed={activeCycle === "current"}
-                onClick={() => setCycleFilter("current")}
-                data-testid="attendance-cycle-current"
-              >
-                الدورة الحالية
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={activeCycle === "previous" ? "default" : "outline"}
-                aria-pressed={activeCycle === "previous"}
-                disabled={currentCycleQuery.isFetching || previousCycleQuery.isFetching}
-                onClick={() => {
-                  if (currentCycleQuery.isError || previousCycleQuery.isError) {
-                    toast.error(
-                      "تعذّر التحقق من الدورة السابقة. تحقق من الاتصال وحاول مرة أخرى.",
-                    );
-                    return;
-                  }
-                  if (!hasPreviousCycle) {
-                    toast.info("هذا الموظف لا يملك دورة سابقة");
-                    return;
-                  }
-                  setCycleFilter("previous");
-                }}
-                data-testid="attendance-cycle-previous"
-              >
-                الدورة السابقة
-              </Button>
-            </div>
+            <CycleSwitcher
+              cycles={employeeCyclesQuery.data}
+              mode={cycleFilter}
+              selectedPreviousStart={selectedPreviousStart}
+              onModeChange={setCycleFilter}
+              onPreviousCycleChange={setSelectedPreviousStart}
+              isLoading={employeeCyclesQuery.isLoading}
+              hasError={employeeCyclesQuery.isError}
+              testidPrefix="attendance-cycle"
+              allowPreviousClickWhenEmpty
+              onNoPreviousClick={() => {
+                if (employeeCyclesQuery.isError) {
+                  toast.error(
+                    "تعذّر التحقق من دورات الموظف السابقة. تحقق من الاتصال وحاول مرة أخرى.",
+                  );
+                  return;
+                }
+                toast.info("هذا الموظف لا يملك دورات سابقة");
+              }}
+            />
           </div>
         )}
         <div className="flex gap-3 ms-auto">

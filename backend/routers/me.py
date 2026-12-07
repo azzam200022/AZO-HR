@@ -16,7 +16,7 @@ from pymongo.errors import DuplicateKeyError
 from lib.auth import Principal, require_employee
 from lib.employee_photo import employee_photo_response, product_photo_response
 from lib.attendance_calendar import daily_attendance_records
-from lib.cycle import report_cycle_bounds
+from lib.cycle import cycle_label, employee_pay_cycles, resolve_cycle_bounds
 from lib.dates import aware, current_month, now_time, now_utc, today_iso
 from lib.db import db
 from lib.message_attachments import message_attachment_response
@@ -40,6 +40,7 @@ from models.hr import (
     AttendanceRecord,
     DeleteResult,
     Employee,
+    EmployeeCycleSummary,
     EmployeeProductCreate,
     EmployeeProductRecord,
     EmployeeProductUpdate,
@@ -343,15 +344,44 @@ async def my_leave_balance(principal: Principal = Depends(require_employee)):
     return await leave_balance(await _my_employee(principal))
 
 
+@router.get("/cycles", response_model=list[EmployeeCycleSummary])
+async def my_cycles(
+    limit: int = 7,
+    principal: Principal = Depends(require_employee),
+):
+    """Return the signed-in employee's current cycle plus up to 6 previous cycles."""
+    employee = await _my_employee(principal)
+    cycles = employee_pay_cycles(employee, today_iso(), limit=max(1, min(limit, 13)))
+    return [
+        EmployeeCycleSummary(
+            cycle_start=start,
+            cycle_end=end,
+            label=cycle_label(start),
+            is_current=(idx == 0),
+        )
+        for idx, (start, end) in enumerate(cycles)
+    ]
+
+
 @router.get("/report", response_model=EmployeeReport)
 async def my_report(
     month: str | None = None,
     cycle: Literal["current", "previous"] | None = None,
+    cycle_start: str | None = None,
     principal: Principal = Depends(require_employee),
 ):
-    if month is not None and cycle is not None:
+    provided = sum(x is not None for x in (month, cycle, cycle_start))
+    if provided > 1:
         raise HTTPException(status_code=400, detail="اختر دورة أو شهرًا واحدًا للتقرير")
-    return await build_report(await _my_employee(principal), month, cycle)
+    try:
+        return await build_report(
+            await _my_employee(principal),
+            month=month,
+            cycle=cycle,
+            cycle_start=cycle_start,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.get("/products", response_model=list[EmployeeProductView])
@@ -851,14 +881,22 @@ async def read_my_messages(payload: MessageSend, principal: Principal = Depends(
 @router.get("/adjustments", response_model=list[Adjustment])
 async def my_adjustments(
     cycle: Literal["current", "previous"] | None = None,
+    cycle_start: str | None = None,
     principal: Principal = Depends(require_employee),
 ):
     """Own bonuses and deductions, each with the reason the manager stated."""
+    if cycle is not None and cycle_start is not None:
+        raise HTTPException(status_code=400, detail="اختر دورة واحدة للحوافز والخصومات")
     query: dict = {"employee_id": principal.employee_id}
-    if cycle is not None:
+    if cycle is not None or cycle_start is not None:
         employee = await _my_employee(principal)
-        cycle_start, cycle_end = report_cycle_bounds(employee, cycle)
-        query = cycle_adjustment_query(principal.employee_id, cycle_start, cycle_end)
+        try:
+            resolved_start, resolved_end = resolve_cycle_bounds(
+                employee, cycle=cycle, cycle_start=cycle_start
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        query = cycle_adjustment_query(principal.employee_id, resolved_start, resolved_end)
     docs = (
         await db.adjustments.find(query)
         .sort("date", -1)
@@ -871,21 +909,27 @@ async def my_adjustments(
 async def my_payroll(
     month: str | None = None,
     cycle: Literal["current", "previous"] | None = None,
+    cycle_start: str | None = None,
     all: bool = False,
     principal: Principal = Depends(require_employee),
 ):
-    if all and (month is not None or cycle is not None):
+    if all and (month is not None or cycle is not None or cycle_start is not None):
         raise HTTPException(status_code=400, detail="اختر عرض كل الدورات أو دورة/شهرًا محددًا")
-    if month is not None and cycle is not None:
+    if sum(x is not None for x in (month, cycle, cycle_start)) > 1:
         raise HTTPException(status_code=400, detail="اختر دورة أو شهرًا واحدًا للمسير")
     query = {"employee_id": principal.employee_id}
     if all:
         docs = await db.payroll.find(query).sort([("cycle_start", -1), ("created_at", -1)]).to_list(200)
     else:
-        if cycle is not None:
+        if cycle is not None or cycle_start is not None:
             employee = await _my_employee(principal)
-            cycle_start, _ = report_cycle_bounds(employee, cycle)
-            query["cycle_start"] = cycle_start
+            try:
+                resolved_start, _ = resolve_cycle_bounds(
+                    employee, cycle=cycle, cycle_start=cycle_start
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+            query["cycle_start"] = resolved_start
         else:
             query["month"] = month or current_month()
         docs = await db.payroll.find(query).to_list(100)

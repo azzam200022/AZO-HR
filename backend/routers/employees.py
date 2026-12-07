@@ -2,16 +2,16 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pymongo.errors import DuplicateKeyError
 
-from lib.cycle import CyclePeriod
+from lib.cycle import CyclePeriod, cycle_label, employee_pay_cycles
 
 from lib.auth import Principal, hash_password, new_access_code, require_manager
 from lib.account_deletion import delete_employee_data
-from lib.dates import aware
+from lib.dates import aware, today_iso
 from lib.db import db
 from lib.employee_photo import employee_photo_response
 from lib.reports import build_report
 from models.auth import AccessCodeResult, SetPasswordPayload
-from models.hr import DeleteResult, Employee, EmployeeCreate, EmployeeReport, EmployeeUpdate
+from models.hr import DeleteResult, Employee, EmployeeCreate, EmployeeCycleSummary, EmployeeReport, EmployeeUpdate
 
 # Every route in this router is manager-only.
 router = APIRouter(prefix="/employees", tags=["employees"], dependencies=[Depends(require_manager)])
@@ -76,16 +76,42 @@ async def create_employee(payload: EmployeeCreate):
     return _to_model(employee_doc)
 
 
+@router.get("/{employee_id}/cycles", response_model=list[EmployeeCycleSummary])
+async def employee_cycles(employee_id: str, limit: int = 7):
+    """Return the employee's current cycle plus up to 6 previous cycles (newest first)."""
+    emp = await _get_employee_or_404(employee_id)
+    cycles = employee_pay_cycles(emp, today_iso(), limit=max(1, min(limit, 13)))
+    return [
+        EmployeeCycleSummary(
+            cycle_start=start,
+            cycle_end=end,
+            label=cycle_label(start),
+            is_current=(idx == 0),
+        )
+        for idx, (start, end) in enumerate(cycles)
+    ]
+
+
 @router.get("/{employee_id}/report", response_model=EmployeeReport)
 async def employee_report(
     employee_id: str,
     month: str | None = None,
     cycle: CyclePeriod | None = None,
+    cycle_start: str | None = None,
 ):
     """Same report the employee sees in their own profile."""
-    if month is not None and cycle is not None:
+    provided = sum(x is not None for x in (month, cycle, cycle_start))
+    if provided > 1:
         raise HTTPException(status_code=400, detail="اختر دورة أو شهرًا واحدًا للتقرير")
-    return await build_report(await _get_employee_or_404(employee_id), month, cycle)
+    try:
+        return await build_report(
+            await _get_employee_or_404(employee_id),
+            month=month,
+            cycle=cycle,
+            cycle_start=cycle_start,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.post("/{employee_id}/set-password", response_model=AccessCodeResult)

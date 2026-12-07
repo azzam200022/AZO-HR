@@ -235,6 +235,13 @@ export interface PayrollItem {
   created_at: string;
 }
 
+export interface EmployeeCycleSummary {
+  cycle_start: string;
+  cycle_end: string;
+  label: string;
+  is_current: boolean;
+}
+
 export type EmployeePayrollCycleStatus = "unpaid" | "draft" | "pending_receipt" | "paid";
 
 export interface EmployeePayrollCycle {

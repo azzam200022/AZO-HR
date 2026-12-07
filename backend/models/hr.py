@@ -603,6 +603,15 @@ class CycleInfo(BaseModel):
     settled: bool = False  # True once this cycle's payroll was paid
 
 
+class EmployeeCycleSummary(BaseModel):
+    """One pay/attendance cycle window for an employee."""
+
+    cycle_start: str
+    cycle_end: str
+    label: str
+    is_current: bool = False
+
+
 class NotificationSummary(BaseModel):
     unread: int
     total: int

@@ -8,9 +8,10 @@ import { preparePhotoData } from "@/lib/photo-upload";
 import { currentMonthStr, errorText, fmtDate, formatIQD, shiftLabel, todayStr } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { DEFAULT_WORK_DAYS, WORK_DAYS, workDaysLabel } from "@/lib/work-days";
-import { EMPLOYEE_STATUS_LABELS, type Employee, type EmployeeReport, type EmployeeStatus, type WorkLocation } from "@/lib/types";
+import { resolveActiveCycleSelection, type CycleMode } from "@/lib/employee-cycles";
+import { EMPLOYEE_STATUS_LABELS, type Employee, type EmployeeCycleSummary, type EmployeeReport, type EmployeeStatus, type WorkLocation } from "@/lib/types";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { CycleSwitcher } from "@/components/CycleSwitcher";
 import EmployeeAvatar from "@/components/EmployeeAvatar";
 import {
   Dialog,
@@ -46,46 +47,7 @@ import {
 } from "@/components/shared";
 import EmployeeReportPanel from "@/components/EmployeeReportPanel";
 
-type CycleSelection = "current" | "previous";
 
-function CycleSelector({
-  label,
-  value,
-  onChange,
-  hasPreviousCycle,
-  testidPrefix,
-}: {
-  label: string;
-  value: CycleSelection;
-  onChange: (value: CycleSelection) => void;
-  hasPreviousCycle: boolean;
-  testidPrefix: string;
-}) {
-  return (
-    <Tabs
-      value={value}
-      onValueChange={(next) => onChange(next as CycleSelection)}
-      className="w-full"
-    >
-      <TabsList
-        className="grid w-full grid-cols-2"
-        aria-label={label}
-        data-testid={`${testidPrefix}-cycle-tabs`}
-      >
-        <TabsTrigger value="current" data-testid={`${testidPrefix}-current-cycle`}>
-          الدورة الحالية
-        </TabsTrigger>
-        <TabsTrigger
-          value="previous"
-          disabled={!hasPreviousCycle}
-          data-testid={`${testidPrefix}-previous-cycle`}
-        >
-          الدورة السابقة
-        </TabsTrigger>
-      </TabsList>
-    </Tabs>
-  );
-}
 
 interface EmployeeForm {
   name: string;
@@ -149,49 +111,31 @@ export default function Employees() {
   const [reportFor, setReportFor] = useState<Employee | null>(null);
   const [reportMonth, setReportMonth] = useState(currentMonthStr());
   const [selectedAdjustmentsCycle, setSelectedAdjustmentsCycle] =
-    useState<CycleSelection>("current");
+    useState<CycleMode>("current");
+  const [selectedPreviousStart, setSelectedPreviousStart] = useState("");
 
   const reportQuery = useQuery({
     queryKey: ["employee-report", reportFor?.id, reportMonth],
     queryFn: () => apiGet<EmployeeReport>(`/employees/${reportFor!.id}/report?month=${reportMonth}`),
     enabled: !!reportFor,
   });
-  const currentCycleReportQuery = useQuery({
-    queryKey: ["employee-report-cycle", reportFor?.id, "current"],
+  const employeeCyclesQuery = useQuery({
+    queryKey: ["employee-cycles", reportFor?.id],
     queryFn: () =>
-      apiGet<EmployeeReport>(
-        `/employees/${encodeURIComponent(reportFor!.id)}/report?cycle=current`,
+      apiGet<EmployeeCycleSummary[]>(
+        `/employees/${encodeURIComponent(reportFor!.id)}/cycles?limit=7`,
       ),
     enabled: !!reportFor,
   });
-  const previousCycleReportQuery = useQuery({
-    queryKey: ["employee-report-cycle", reportFor?.id, "previous"],
-    queryFn: () =>
-      apiGet<EmployeeReport>(
-        `/employees/${encodeURIComponent(reportFor!.id)}/report?cycle=previous`,
-      ),
-    enabled: !!reportFor,
-  });
-  const currentCycleAttendance = currentCycleReportQuery.data?.attendance;
-  const previousCycleAttendance = previousCycleReportQuery.data?.attendance;
-  const hasPreviousCycle = Boolean(
-    currentCycleAttendance &&
-      previousCycleAttendance &&
-      previousCycleAttendance.cycle_start !== currentCycleAttendance.cycle_start &&
-      previousCycleAttendance.cycle_end >=
-        (currentCycleReportQuery.data?.employee.hire_date ?? ""),
+  const adjustmentsSelection = resolveActiveCycleSelection(
+    employeeCyclesQuery.data,
+    selectedAdjustmentsCycle,
+    selectedPreviousStart,
   );
-  const activeAdjustmentsCycle =
-    selectedAdjustmentsCycle === "previous" && hasPreviousCycle ? "previous" : "current";
-  const activeAdjustmentsAttendance =
-    activeAdjustmentsCycle === "previous"
-      ? previousCycleAttendance
-      : currentCycleAttendance;
+  const activeAdjustmentsCycle = adjustmentsSelection.activeCycle;
   const adjustmentsPath =
-    reportFor &&
-    activeAdjustmentsAttendance?.cycle_start &&
-    activeAdjustmentsAttendance.cycle_end
-      ? `/adjustments?employee_id=${encodeURIComponent(reportFor.id)}&cycle_start=${activeAdjustmentsAttendance.cycle_start}&cycle_end=${activeAdjustmentsAttendance.cycle_end}`
+    reportFor && activeAdjustmentsCycle?.cycle_start && activeAdjustmentsCycle.cycle_end
+      ? `/adjustments?employee_id=${encodeURIComponent(reportFor.id)}&cycle_start=${activeAdjustmentsCycle.cycle_start}&cycle_end=${activeAdjustmentsCycle.cycle_end}`
       : "";
 
   const invalidate = () => {
@@ -1057,35 +1001,33 @@ export default function Employees() {
           )}
           <EmployeeReportPanel
             report={reportQuery.data}
-            isLoading={
-              reportQuery.isLoading ||
-              currentCycleReportQuery.isLoading ||
-              previousCycleReportQuery.isLoading
-            }
+            isLoading={reportQuery.isLoading || employeeCyclesQuery.isLoading}
             month={reportMonth}
             onMonthChange={setReportMonth}
             adjustmentsPath={adjustmentsPath}
             adjustmentsCycleSelector={
-              <div className="space-y-1">
-                <CycleSelector
+              <div className="mb-2 space-y-1">
+                <CycleSwitcher
+                  cycles={employeeCyclesQuery.data}
+                  mode={selectedAdjustmentsCycle}
+                  selectedPreviousStart={selectedPreviousStart}
+                  onModeChange={setSelectedAdjustmentsCycle}
+                  onPreviousCycleChange={setSelectedPreviousStart}
+                  isLoading={employeeCyclesQuery.isLoading}
+                  hasError={employeeCyclesQuery.isError}
                   label="دورة الحوافز والخصومات"
-                  value={activeAdjustmentsCycle}
-                  onChange={setSelectedAdjustmentsCycle}
-                  hasPreviousCycle={hasPreviousCycle}
                   testidPrefix="manager-adjustments"
                 />
-                {(currentCycleReportQuery.isError || previousCycleReportQuery.isError) && (
+                {employeeCyclesQuery.isError && (
                   <p className="text-[11px] text-rose-700">
-                    تعذّر تحميل بيانات الدورة. تحقق من الاتصال ثم أعد المحاولة.
+                    تعذّر تحميل بيانات الدورات. تحقق من الاتصال ثم أعد المحاولة.
                   </p>
                 )}
-                {currentCycleReportQuery.isSuccess &&
-                  previousCycleReportQuery.isSuccess &&
-                  !hasPreviousCycle && (
-                    <p className="text-[11px] text-slate-500">
-                      لا توجد دورة سابقة لهذا الموظف.
-                    </p>
-                  )}
+                {employeeCyclesQuery.isSuccess && !adjustmentsSelection.hasPreviousCycles && (
+                  <p className="text-[11px] text-slate-500">
+                    لا توجد دورات سابقة لهذا الموظف.
+                  </p>
+                )}
               </div>
             }
             showSalary
