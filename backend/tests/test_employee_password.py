@@ -293,6 +293,8 @@ async def test_employee_password_change_rejects_wrong_credential_and_missing_ema
 
 @pytest.mark.asyncio
 async def test_my_profile_exposes_has_password_without_hash(monkeypatch):
+    from datetime import datetime, timezone
+
     monkeypatch.setenv("MONGO_URL", "mongodb://localhost:27017")
     monkeypatch.setenv("DB_NAME", "employee_password_test")
     from routers import me
@@ -303,6 +305,7 @@ async def test_my_profile_exposes_has_password_without_hash(monkeypatch):
         "job_title": "محاسب",
         "email": "emp@example.com",
         "hire_date": "2026-11-21",
+        "created_at": datetime.now(timezone.utc),
         "password_hash": "$2b$12$hashed",
     }
     monkeypatch.setattr(me, "db", SimpleNamespace(employees=_SelfPasswordCollection(doc)))
