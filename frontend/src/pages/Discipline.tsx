@@ -94,7 +94,7 @@ export default function Discipline() {
     const matchesCommitment =
       commitmentFilter === "all" ||
       (commitmentFilter === "excellent" && row.days_present > 0 && row.score >= 90) ||
-      (commitmentFilter === "delayed" && (row.absent_days > 0 || row.total_late_minutes > 0 || row.deduction > 0));
+      (commitmentFilter === "delayed" && (row.absent_days > 0 || row.total_late_minutes > 0 || row.deduction > 0 || row.absence_deduction > 0));
     return matchesSearch && matchesCommitment;
   });
 
@@ -274,9 +274,11 @@ export default function Discipline() {
                       </span>
                     </div>
                     <div>
-                      <span className="block text-[11px] text-slate-500">الخصم</span>
+                      <span className="block text-[11px] text-slate-500">إجمالي الخصم</span>
                       <span className="font-bold tabular-nums text-rose-700">
-                        {row.deduction > 0 ? formatIQD(row.deduction) : "—"}
+                        {row.deduction + row.absence_deduction > 0
+                          ? formatIQD(row.deduction + row.absence_deduction)
+                          : "—"}
                       </span>
                     </div>
                   </div>
@@ -366,7 +368,12 @@ export default function Discipline() {
                             </span>
                             {row.deduction > 0 && (
                               <span className="ms-2 font-semibold text-rose-700">
-                                • خصم: {formatIQD(row.deduction)}
+                                • خصم تأخير: {formatIQD(row.deduction)}
+                              </span>
+                            )}
+                            {row.absence_deduction > 0 && (
+                              <span className="ms-2 font-semibold text-rose-700">
+                                • خصم غياب: {formatIQD(row.absence_deduction)}
                               </span>
                             )}
                           </p>
@@ -491,7 +498,7 @@ export default function Discipline() {
                 </div>
               </section>
 
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                 <div className="rounded-xl border border-slate-200 bg-white p-3">
                   <p className="text-[11px] text-slate-500">أيام الحضور</p>
                   <p className="mt-1 text-sm font-bold tabular-nums text-slate-900">
@@ -543,9 +550,23 @@ export default function Discipline() {
                   </p>
                 </div>
                 <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3">
-                  <p className="text-[11px] text-rose-700">الخصم</p>
-                  <p className="mt-1 text-sm font-bold tabular-nums text-rose-800">
+                  <p className="text-[11px] text-rose-700">خصم التأخير</p>
+                  <p
+                    className="mt-1 text-sm font-bold tabular-nums text-rose-800"
+                    data-testid="discipline-details-late-deduction"
+                  >
                     {activeDetailsRow.deduction > 0 ? formatIQD(activeDetailsRow.deduction) : "—"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3">
+                  <p className="text-[11px] text-rose-700">خصم الغياب</p>
+                  <p
+                    className="mt-1 text-sm font-bold tabular-nums text-rose-800"
+                    data-testid="discipline-details-absence-deduction"
+                  >
+                    {activeDetailsRow.absence_deduction > 0
+                      ? formatIQD(activeDetailsRow.absence_deduction)
+                      : "—"}
                   </p>
                 </div>
               </div>

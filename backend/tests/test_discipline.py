@@ -145,10 +145,14 @@ async def test_most_disciplined_ranks_by_fewest_absences_then_least_lateness(mon
     monkeypatch.setattr(db_mod, "db", fake)
 
     report = await discipline_mod.build_discipline_report("2026-11")
-    assert [(r.employee_id, r.absent_days, r.total_late_minutes, r.rank) for r in report.rows] == [
-        ("emp-fewest-abs-small-late", 0, 5, 1),
-        ("emp-fewest-abs-more-late", 0, 25, 2),
-        ("emp-more-abs-no-late", 2, 0, 3),
-        ("emp-zero-attendance", 5, 0, 4),
+    assert [
+        (r.employee_id, r.absent_days, r.absence_deduction, r.total_late_minutes, r.rank)
+        for r in report.rows
+    ] == [
+        ("emp-fewest-abs-small-late", 0, 0.0, 5, 1),
+        ("emp-fewest-abs-more-late", 0, 0.0, 25, 2),
+        ("emp-more-abs-no-late", 2, 60000.0, 0, 3),
+        ("emp-zero-attendance", 5, 150000.0, 0, 4),
     ]
     assert report.total_absent_days == 7
+    assert report.total_absence_deduction == 210000.0
