@@ -18,6 +18,7 @@ from lib.auth import (
     manager_email,
     optional_principal,
     require_trusted_employee_device,
+    tenant_manager_is_active,
     verify_password,
 )
 from lib.db import db
@@ -229,6 +230,11 @@ async def employee_login(payload: EmployeeLogin, response: Response, request: Re
     if employee.get("status") != "active":
         raise HTTPException(status_code=403, detail="حساب الموظف موقوف — راجع مدير النظام")
 
+    if not await tenant_manager_is_active(employee.get("tenant_id", "")):
+        raise HTTPException(
+            status_code=403,
+            detail="تم إيقاف حساب المدير المسؤول عن هذا الحساب — يرجى مراجعة الإدارة",
+        )
     await require_trusted_employee_device(employee, payload.device_id)
     token = await create_session(
         "employee",
