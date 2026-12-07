@@ -23,6 +23,7 @@ from lib.message_attachments import message_attachment_response
 from lib.adjustments import cycle_adjustment_query, to_model as adjustment_model
 from lib.messaging import GROUP_THREAD, mark_thread_read, send_message, to_model as message_model
 from lib.notify import notify_manager_event
+from lib.payroll_rules import settle_cycle
 from lib.punch import (
     CHECK_IN_MAX_ACCURACY_M,
     punch_in,
@@ -890,6 +891,59 @@ async def my_payroll(
         docs = await db.payroll.find(query).to_list(100)
     for d in docs:
         d["created_at"] = aware(d.get("created_at"))
-        if d.get("paid_at") is not None:
-            d["paid_at"] = aware(d.get("paid_at"))
+        for field in ("payment_approved_at", "paid_at", "received_at"):
+            if d.get(field) is not None:
+                d[field] = aware(d.get(field))
     return [PayrollItem(**d) for d in docs]
+
+
+@router.post("/payroll/{item_id}/confirm-receipt", response_model=PayrollItem)
+async def confirm_my_payroll_receipt(
+    item_id: str,
+    principal: Principal = Depends(require_employee),
+):
+    """Complete a pending salary payment once the employee presses «تم الاستلام»."""
+    query = {"id": item_id, "employee_id": principal.employee_id}
+    doc = await db.payroll.find_one(query)
+    if not doc:
+        raise HTTPException(status_code=404, detail="بند المسير غير موجود")
+    status = doc.get("status", "draft")
+    if status == "paid":
+        raise HTTPException(status_code=409, detail="تم تأكيد استلام هذه الدفعة مسبقاً")
+    if status != "pending_receipt":
+        raise HTTPException(status_code=409, detail="لم يتم اعتماد دفع هذه الدورة من الإدارة بعد")
+
+    employee = await _my_employee(principal)
+    received_at = now_utc()
+    archived = await settle_cycle(doc)
+    result = await db.payroll.update_one(
+        {**query, "status": "pending_receipt"},
+        {
+            "$set": {
+                "status": "paid",
+                "paid_at": received_at,
+                "received_at": received_at,
+                "archived_days": archived,
+            }
+        },
+    )
+    if not result.matched_count:
+        raise HTTPException(status_code=409, detail="تمت معالجة هذه الدفعة مسبقاً")
+
+    fresh = await db.payroll.find_one(query)
+    cycle_start = fresh.get("cycle_start") or fresh.get("month", "")
+    cycle_end = fresh.get("cycle_end") or cycle_start
+    await notify_manager_event(
+        kind="payroll",
+        employee=employee,
+        date=cycle_end or today_iso(),
+        message=(
+            f"أكد {employee.get('name', 'الموظف')} استلام راتب الدورة "
+            f"{cycle_start} إلى {cycle_end} بصافي {fresh.get('net', 0):,.0f} د.ع."
+        ),
+    )
+    fresh["created_at"] = aware(fresh.get("created_at"))
+    for field in ("payment_approved_at", "paid_at", "received_at"):
+        if fresh.get(field) is not None:
+            fresh[field] = aware(fresh.get(field))
+    return PayrollItem(**fresh)

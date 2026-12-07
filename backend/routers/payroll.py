@@ -5,7 +5,7 @@ from lib.cycle import cycle_label, employee_pay_cycles, pay_cycle
 from lib.dates import aware, current_month, now_utc, today_iso
 from lib.db import db
 from lib.notify import notify_employee_event
-from lib.payroll_rules import cycle_figures, net_of, settle_cycle
+from lib.payroll_rules import cycle_figures, net_of
 from models.hr import (
     EmployeePayrollCycle,
     GenerateResult,
@@ -20,8 +20,9 @@ router = APIRouter(prefix="/payroll", tags=["payroll"], dependencies=[Depends(re
 
 def _to_model(doc: dict) -> PayrollItem:
     doc["created_at"] = aware(doc.get("created_at"))
-    if doc.get("paid_at") is not None:
-        doc["paid_at"] = aware(doc.get("paid_at"))
+    for field in ("payment_approved_at", "paid_at", "received_at"):
+        if doc.get(field) is not None:
+            doc[field] = aware(doc.get(field))
     return PayrollItem(**doc)
 
 
@@ -31,7 +32,7 @@ def _reference_date(month: str) -> str:
     return today if today.startswith(month) else f"{month}-15"
 
 
-async def _notify_payroll_paid(employee: dict, fresh: dict) -> None:
+async def _notify_payroll_pending_receipt(employee: dict, fresh: dict) -> None:
     cycle_start = fresh.get("cycle_start") or fresh.get("month", "")
     cycle_end = fresh.get("cycle_end") or cycle_start
     await notify_employee_event(
@@ -39,8 +40,8 @@ async def _notify_payroll_paid(employee: dict, fresh: dict) -> None:
         employee=employee,
         date=cycle_end or today_iso(),
         message=(
-            f"تمت الموافقة واعتماد دفع راتبك للدورة {cycle_start} إلى {cycle_end} "
-            f"بصافي {fresh.get('net', 0):,.0f} د.ع. — تم استلام راتب الدفعة."
+            f"اعتمدت الإدارة دفع راتبك للدورة {cycle_start} إلى {cycle_end} "
+            f"بصافي {fresh.get('net', 0):,.0f} د.ع. — يرجى الضغط على «تم الاستلام» لإتمام الدفع."
         ),
     )
 
@@ -91,7 +92,7 @@ async def list_employee_cycles(employee_id: str, limit: int = 12):
     result: list[EmployeePayrollCycle] = []
     for start, end in cycle_pairs:
         doc = by_start.get(start)
-        if doc and doc.get("status") == "paid":
+        if doc and doc.get("status") in {"paid", "pending_receipt"}:
             result.append(
                 EmployeePayrollCycle(
                     employee_id=emp["id"],
@@ -99,7 +100,7 @@ async def list_employee_cycles(employee_id: str, limit: int = 12):
                     cycle_end=doc.get("cycle_end") or end,
                     label=doc.get("month") or cycle_label(start),
                     is_current=(start == current_start),
-                    status="paid",
+                    status=doc["status"],
                     payroll_id=doc["id"],
                     base_salary=float(doc.get("base_salary", 0)),
                     allowances=float(doc.get("allowances", 0)),
@@ -113,7 +114,17 @@ async def list_employee_cycles(employee_id: str, limit: int = 12):
                     adjustment_deductions=float(doc.get("adjustment_deductions", 0)),
                     archived_days=int(doc.get("archived_days", 0)),
                     net=float(doc.get("net", 0)),
-                    paid_at=aware(doc.get("paid_at")) if doc.get("paid_at") else None,
+                    payment_approved_at=(
+                        aware(doc.get("payment_approved_at"))
+                        if doc.get("payment_approved_at") is not None
+                        else None
+                    ),
+                    paid_at=aware(doc.get("paid_at")) if doc.get("paid_at") is not None else None,
+                    received_at=(
+                        aware(doc.get("received_at"))
+                        if doc.get("received_at") is not None
+                        else None
+                    ),
                 )
             )
             continue
@@ -142,7 +153,6 @@ async def list_employee_cycles(employee_id: str, limit: int = 12):
                     adjustment_deductions=float(figures["adjustment_deductions"]),
                     archived_days=int(doc.get("archived_days", 0)),
                     net=net_of(merged),
-                    paid_at=None,
                 )
             )
         else:
@@ -173,7 +183,6 @@ async def list_employee_cycles(employee_id: str, limit: int = 12):
                     adjustment_deductions=float(figures["adjustment_deductions"]),
                     archived_days=0,
                     net=net_of(preview),
-                    paid_at=None,
                 )
             )
     return result
@@ -181,7 +190,10 @@ async def list_employee_cycles(employee_id: str, limit: int = 12):
 
 @router.post("/pay-cycle", response_model=PayrollItem)
 async def pay_employee_cycle(payload: PayrollCyclePay):
-    """Approve and settle salary payment for one specific employee cycle."""
+    """Approve salary payment for an employee cycle and await employee receipt confirmation.
+
+    The cycle is only marked `paid` and settled once the employee clicks «تم الاستلام».
+    """
     emp = await db.employees.find_one({"id": payload.employee_id})
     if not emp:
         raise HTTPException(status_code=404, detail="الموظف غير موجود")
@@ -193,20 +205,30 @@ async def pay_employee_cycle(payload: PayrollCyclePay):
         {"employee_id": emp["id"], "cycle_start": start}
     )
     if current and current.get("status") == "paid":
-        raise HTTPException(status_code=409, detail="تم اعتماد دفع هذه الدورة مسبقاً")
+        raise HTTPException(status_code=409, detail="تم دفع هذه الدورة وتأكيد استلامها مسبقاً")
+    if current and current.get("status") == "pending_receipt":
+        raise HTTPException(
+            status_code=409,
+            detail="تم اعتماد الدفع لهذه الدورة وهو بانتظار تأكيد استلام الموظف",
+        )
 
     figures = await cycle_figures(emp, start)
-    paid_timestamp = now_utc()
+    approved_at = now_utc()
 
     if current is not None:
-        updates: dict = {**figures, "status": "paid", "paid_at": paid_timestamp}
+        updates: dict = {
+            **figures,
+            "status": "pending_receipt",
+            "payment_approved_at": approved_at,
+            "paid_at": None,
+            "received_at": None,
+        }
         if payload.allowances is not None:
             updates["allowances"] = payload.allowances
         if payload.deductions is not None:
             updates["deductions"] = payload.deductions
         merged = {**current, **updates}
         updates["net"] = net_of(merged)
-        updates["archived_days"] = await settle_cycle({**merged, "id": current["id"]})
         await db.payroll.update_one({"id": current["id"]}, {"$set": updates})
         fresh = await db.payroll.find_one({"id": current["id"]})
     else:
@@ -216,16 +238,17 @@ async def pay_employee_cycle(payload: PayrollCyclePay):
             base_salary=emp.get("base_salary", 0),
             allowances=payload.allowances if payload.allowances is not None else emp.get("allowances", 0),
             deductions=payload.deductions if payload.deductions is not None else 0,
-            status="paid",
-            paid_at=paid_timestamp,
+            status="pending_receipt",
+            payment_approved_at=approved_at,
+            paid_at=None,
+            received_at=None,
             **figures,
         )
         fresh = item.model_dump()
         fresh["net"] = net_of(fresh)
-        fresh["archived_days"] = await settle_cycle(fresh)
         await db.payroll.insert_one(fresh)
 
-    await _notify_payroll_paid(emp, fresh)
+    await _notify_payroll_pending_receipt(emp, fresh)
     return _to_model(fresh)
 
 
@@ -233,7 +256,7 @@ async def pay_employee_cycle(payload: PayrollCyclePay):
 async def generate_payroll(payload: PayrollGenerate):
     """Create/refresh one payslip per employee for THEIR cycle inside the requested month.
     Figures (lateness, away time, bonuses, deductions) are always recomputed from the
-    cycle's own records; a paid payslip is settled and never rewritten.
+    cycle's own records; approved/paid payslips are never rewritten.
     """
     reference = _reference_date(payload.month)
     employees = await db.employees.find({"status": "active"}).to_list(1000)
@@ -259,7 +282,7 @@ async def generate_payroll(payload: PayrollGenerate):
             await db.payroll.insert_one(fresh)
             created += 1
             continue
-        if current.get("status") == "paid":
+        if current.get("status") in {"paid", "pending_receipt"}:
             continue
         merged = {**current, **figures}
         await db.payroll.update_one(
@@ -274,24 +297,33 @@ async def update_payroll(item_id: str, payload: PayrollUpdate):
     doc = await db.payroll.find_one({"id": item_id})
     if not doc:
         raise HTTPException(status_code=404, detail="بند المسير غير موجود")
-    if doc.get("status") == "paid" and payload.status != "draft":
+    current_status = doc.get("status", "draft")
+    if current_status == "paid":
         raise HTTPException(status_code=409, detail="هذا الراتب مدفوع وتمت تسوية دورته")
+    if current_status == "pending_receipt" and payload.status != "draft":
+        raise HTTPException(status_code=409, detail="هذا الراتب بانتظار تأكيد استلام الموظف")
     updates = payload.model_dump(exclude_none=True)
+    notify_employee = False
     if updates:
+        if updates.get("status") in {"paid", "pending_receipt"}:
+            # Payment can only complete when the employee confirms receipt.
+            updates["status"] = "pending_receipt"
+            updates["payment_approved_at"] = now_utc()
+            updates["paid_at"] = None
+            updates["received_at"] = None
+            notify_employee = current_status == "draft"
+        elif updates.get("status") == "draft":
+            updates["payment_approved_at"] = None
+            updates["paid_at"] = None
+            updates["received_at"] = None
         merged = {**doc, **updates}
         updates["net"] = net_of(merged)
-        if updates.get("status") == "paid":
-            # Paying the salary settles the cycle: its attendance leaves the running record.
-            updates["archived_days"] = await settle_cycle({**doc, **updates})
-            updates["paid_at"] = now_utc()
-        elif updates.get("status") == "draft":
-            updates["paid_at"] = None
         await db.payroll.update_one({"id": item_id}, {"$set": updates})
     fresh = await db.payroll.find_one({"id": item_id})
-    if updates.get("status") == "paid" and doc.get("status") != "paid":
+    if notify_employee:
         employee = await db.employees.find_one({"id": doc["employee_id"]})
         if employee:
-            await _notify_payroll_paid(employee, fresh)
+            await _notify_payroll_pending_receipt(employee, fresh)
     return _to_model(fresh)
 
 

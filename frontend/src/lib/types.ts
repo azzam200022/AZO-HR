@@ -4,7 +4,7 @@ export type EmployeeStatus = "active" | "inactive";
 export type LeaveStatus = "pending" | "approved" | "rejected";
 export type LeaveType = "annual" | "sick" | "unpaid";
 export type AttendanceStatus = "present" | "absent" | "leave" | "holiday";
-export type PayrollStatus = "draft" | "paid";
+export type PayrollStatus = "draft" | "pending_receipt" | "paid";
 
 export interface Employee {
   id: string;
@@ -229,11 +229,13 @@ export interface PayrollItem {
   archived_days: number; // attendance days archived when paid
   net: number;
   status: PayrollStatus;
+  payment_approved_at?: string | null;
   paid_at?: string | null;
+  received_at?: string | null;
   created_at: string;
 }
 
-export type EmployeePayrollCycleStatus = "unpaid" | "draft" | "paid";
+export type EmployeePayrollCycleStatus = "unpaid" | "draft" | "pending_receipt" | "paid";
 
 export interface EmployeePayrollCycle {
   employee_id: string;
@@ -255,7 +257,9 @@ export interface EmployeePayrollCycle {
   adjustment_deductions: number;
   archived_days: number;
   net: number;
+  payment_approved_at?: string | null;
   paid_at?: string | null;
+  received_at?: string | null;
 }
 
 export interface Adjustment {
@@ -429,11 +433,13 @@ export const LEAVE_STATUS_LABELS: Record<LeaveStatus, string> = {
 
 export const PAYROLL_STATUS_LABELS: Record<PayrollStatus, string> = {
   draft: "مسوّدة",
-  paid: "تم اعتماد الدفع",
+  pending_receipt: "بانتظار الاستلام",
+  paid: "تم الدفع",
 };
 
 export const EMPLOYEE_PAYROLL_STATUS_LABELS: Record<PayrollStatus, string> = {
   draft: "قيد المراجعة",
+  pending_receipt: "بانتظار تأكيد الاستلام",
   paid: "تم استلام راتب الدفعة",
 };
 

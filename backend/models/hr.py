@@ -298,8 +298,10 @@ class PayrollItem(BaseModel):
     cycle_end: str = ""
     archived_days: int = 0  # attendance records archived when it was paid
     net: float = Field(default=0, ge=0)
-    status: Literal["draft", "paid"] = "draft"
+    status: Literal["draft", "pending_receipt", "paid"] = "draft"
+    payment_approved_at: datetime | None = None
     paid_at: datetime | None = None
+    received_at: datetime | None = None
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -317,7 +319,7 @@ class PayrollGenerate(BaseModel):
 class PayrollUpdate(BaseModel):
     allowances: float | None = Field(default=None, ge=0)
     deductions: float | None = Field(default=None, ge=0)
-    status: Literal["draft", "paid"] | None = None
+    status: Literal["draft", "pending_receipt", "paid"] | None = None
 
 
 class GenerateResult(BaseModel):
@@ -332,7 +334,7 @@ class EmployeePayrollCycle(BaseModel):
     cycle_end: str
     label: str
     is_current: bool = False
-    status: Literal["unpaid", "draft", "paid"] = "unpaid"
+    status: Literal["unpaid", "draft", "pending_receipt", "paid"] = "unpaid"
     payroll_id: str | None = None
     base_salary: float = Field(default=0, ge=0)
     allowances: float = Field(default=0, ge=0)
@@ -346,7 +348,9 @@ class EmployeePayrollCycle(BaseModel):
     adjustment_deductions: float = Field(default=0, ge=0)
     archived_days: int = 0
     net: float = Field(default=0, ge=0)
+    payment_approved_at: datetime | None = None
     paid_at: datetime | None = None
+    received_at: datetime | None = None
 
 
 class PayrollCyclePay(BaseModel):
