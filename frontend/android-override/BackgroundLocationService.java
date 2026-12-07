@@ -31,6 +31,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -49,7 +50,7 @@ public class BackgroundLocationService extends Service implements LocationListen
     private static final long UPDATE_INTERVAL_MS = 5_000L;
     private static final long MIN_SEND_INTERVAL_MS = 5_000L;
     private static final long LOCATION_RESTART_AFTER_MS = 60_000L;
-    private static final float MAX_LOCATION_ACCURACY_M = 50f;
+    private static final float MAX_LOCATION_ACCURACY_M = 150f;
     private static final long MAX_LOCATION_AGE_MS = 30_000L;
     private static final long MAX_FUTURE_LOCATION_MS = 5_000L;
 
@@ -94,16 +95,24 @@ public class BackgroundLocationService extends Service implements LocationListen
 
         SharedPreferences preferences = getSharedPreferences(PREFS, MODE_PRIVATE);
         if (intent != null && ACTION_START.equals(intent.getAction())) {
+            String previousOrigin = normalizeOrigin(preferences.getString(EXTRA_API_BASE_URL, ""));
+            String previousEmployeeId = preferences.getString(EXTRA_EMPLOYEE_ID, "");
+            boolean wasActive = preferences.getBoolean("active", false);
             apiBaseUrl = normalizeOrigin(intent.getStringExtra(EXTRA_API_BASE_URL));
             employeeId = intent.getStringExtra(EXTRA_EMPLOYEE_ID);
             if (employeeId == null) employeeId = "";
-            preferences.edit()
+            boolean sameSession =
+                wasActive && updatesRequested && apiBaseUrl.equals(previousOrigin) && employeeId.equals(previousEmployeeId);
+            SharedPreferences.Editor editor = preferences.edit()
                 .putString(EXTRA_API_BASE_URL, apiBaseUrl)
                 .putString(EXTRA_EMPLOYEE_ID, employeeId)
                 .putBoolean("active", true)
-                .putBoolean("manual_stopped", false)
-                .putLong(PREF_LAST_LOCATION_AT, 0L)
-                .apply();
+                .putBoolean("manual_stopped", false);
+            if (!sameSession) {
+                editor.putLong(PREF_LAST_LOCATION_AT, 0L);
+            }
+            editor.apply();
+            CookieManager.getInstance().flush();
         } else {
             if (!preferences.getBoolean("active", false)) {
                 stopSelf();
@@ -125,14 +134,20 @@ public class BackgroundLocationService extends Service implements LocationListen
 
         createNotificationChannel();
         Notification notification = buildNotification();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-            );
-        } else {
-            startForeground(NOTIFICATION_ID, notification);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                );
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+        } catch (RuntimeException exception) {
+            android.util.Log.w("AzoBackgroundLocation", "Could not promote background location service");
+            stopTracking();
+            return START_NOT_STICKY;
         }
 
         requestLocationUpdates();
@@ -171,12 +186,21 @@ public class BackgroundLocationService extends Service implements LocationListen
     private void requestLocationUpdates() {
         updatesRequested = false;
         if (locationManager == null || !hasLocationPermission()) return;
+        try {
+            locationManager.removeUpdates(this);
+        } catch (Exception ignored) {
+            // Listener may not have been registered yet.
+        }
         lastLocationRequestAt = System.currentTimeMillis();
 
-        for (String provider : new String[] {
-            LocationManager.GPS_PROVIDER,
-            LocationManager.NETWORK_PROVIDER
-        }) {
+        List<String> providers = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            providers.add(LocationManager.FUSED_PROVIDER);
+        }
+        providers.add(LocationManager.GPS_PROVIDER);
+        providers.add(LocationManager.NETWORK_PROVIDER);
+
+        for (String provider : providers) {
             try {
                 if (locationManager.isProviderEnabled(provider)) {
                     locationManager.requestLocationUpdates(
@@ -189,7 +213,7 @@ public class BackgroundLocationService extends Service implements LocationListen
                     updatesRequested = true;
                 }
             } catch (Exception ignored) {
-                // GPS or network location may be disabled or unavailable on this device.
+                // Provider may be disabled or unavailable on this device.
             }
         }
     }
@@ -410,6 +434,16 @@ public class BackgroundLocationService extends Service implements LocationListen
             }
         }
         return false;
+    }
+
+    public static void clearStoppedState(Context context, boolean manualStop) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("active", false)
+            .putBoolean("manual_stopped", manualStop)
+            .remove(EXTRA_API_BASE_URL)
+            .remove(EXTRA_EMPLOYEE_ID)
+            .apply();
     }
 
     public static boolean wasManuallyStopped(Context context) {

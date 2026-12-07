@@ -53,13 +53,19 @@ export async function requestBackgroundLocationPermissions() {
   await ensureBackgroundLocationPermissions(true);
 }
 
-export async function isBackgroundLocationActive() {
-  if (!supportsBackgroundLocation()) return false;
-  try {
-    return (await BackgroundTracking.getStatus()).active;
-  } catch {
-    return false;
+export async function getBackgroundLocationStatus() {
+  if (!supportsBackgroundLocation()) {
+    return { active: false, manuallyStopped: false, lastLocationAt: 0 };
   }
+  try {
+    return await BackgroundTracking.getStatus();
+  } catch {
+    return { active: false, manuallyStopped: false, lastLocationAt: 0 };
+  }
+}
+
+export async function isBackgroundLocationActive() {
+  return (await getBackgroundLocationStatus()).active;
 }
 
 export async function isBackgroundLocationFresh() {

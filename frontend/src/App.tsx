@@ -101,7 +101,7 @@ function Shell() {
   return (
     <div className={isMessagingScreen ? "h-dvh overflow-hidden bg-background text-foreground" : "min-h-svh bg-background text-foreground"}>
       {!isMessagingScreen && <Navbar />}
-      {isEmployee && !isMessagingScreen && <PresenceTracker />}
+      {isEmployee && <PresenceTracker />}
       <main
         className={
           isMessagingScreen

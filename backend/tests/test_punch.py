@@ -750,3 +750,27 @@ async def test_departure_on_nonworking_day_does_not_auto_checkout(monkeypatch):
     saved = database.attendance.documents[0]
     assert saved["check_out"] == ""
     assert saved["away_minutes"] == 0
+
+
+@pytest.mark.asyncio
+async def test_offline_indoor_coarse_fix_updates_last_seen_without_false_departure(monkeypatch):
+    clock = {"now": "09:15", "distance": 500}
+    record = attendance_record(last_seen="08:00")
+    staff = employee(background_tracking_consent=True)
+    database = make_records(monkeypatch, record, staff, clock)
+
+    observed_at = datetime(2026, 11, 4, 9, 15, tzinfo=ZoneInfo("Asia/Baghdad"))
+    result = await punch.record_presence(
+        staff,
+        0,
+        0,
+        observed_at=observed_at,
+        event_id="evt-indoor-1",
+        accuracy_m=85.0,
+    )
+    saved = database.attendance.documents[0]
+    assert result["_location_confident"] is False
+    assert result["_inside"] is True
+    assert saved["last_seen"] == "09:15"
+    assert saved["outside_since"] == ""
+    assert saved["away_minutes"] == 0
