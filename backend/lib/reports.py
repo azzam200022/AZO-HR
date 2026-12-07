@@ -98,7 +98,12 @@ async def build_report(
         avg = sum(int(c[:2]) * 60 + int(c[3:5]) for c in check_ins) // len(check_ins)
         avg_check_in = f"{avg // 60:02d}:{avg % 60:02d}"
 
-    employee_model = {**employee, "created_at": aware(employee.get("created_at"))}
+    employee_model = {
+        **employee,
+        "created_at": aware(employee.get("created_at")),
+        "has_photo": bool(employee.get("has_photo", employee.get("photo_data"))),
+        "has_password": bool(employee.get("password_hash")),
+    }
     location_name = ""
     if employee.get("location_id"):
         loc = await db.locations.find_one({"id": employee["location_id"]})

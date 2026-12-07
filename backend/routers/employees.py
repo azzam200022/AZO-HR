@@ -28,6 +28,7 @@ async def _get_employee_or_404(employee_id: str) -> dict:
 def _to_model(doc: dict) -> Employee:
     doc["created_at"] = aware(doc.get("created_at"))
     doc["has_photo"] = bool(doc.get("photo_data"))
+    doc["has_password"] = bool(doc.get("password_hash"))
     return Employee(**doc)
 
 
