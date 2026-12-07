@@ -8,13 +8,15 @@ import {
   formatNumber,
   lateLabel,
 } from "@/lib/format";
+import { resolveActiveCycleSelection, type CycleMode } from "@/lib/employee-cycles";
 import {
   ATTENDANCE_STATUS_LABELS,
   type AttendanceStatus,
+  type EmployeeCycleSummary,
   type EmployeeReport,
 } from "@/lib/types";
 import { CardSection, EmptyState, FadeIn, LoadingBlock, PageHeader } from "@/components/shared";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { CycleSwitcher } from "@/components/CycleSwitcher";
 
 const STATUS_TONE: Record<AttendanceStatus, string> = {
   present: "bg-emerald-100 text-emerald-700",
@@ -22,8 +24,6 @@ const STATUS_TONE: Record<AttendanceStatus, string> = {
   leave: "bg-sky-100 text-sky-700",
   holiday: "bg-slate-200 text-slate-600",
 };
-
-type CycleSelection = "current" | "previous";
 
 function clockTime(value?: string | null): string {
   if (!value) return "—";
@@ -182,69 +182,74 @@ function CycleLog({
   );
 }
 
-/** The employee's day-by-day attendance history for the current and previous pay cycles. */
+/** The employee's day-by-day attendance history for the current cycle and last 6 previous cycles. */
 export default function MyLog() {
-  const [selectedCycle, setSelectedCycle] = useState<CycleSelection>("current");
+  const [selectedMode, setSelectedMode] = useState<CycleMode>("current");
+  const [selectedPreviousStart, setSelectedPreviousStart] = useState("");
+  const cyclesQuery = useQuery({
+    queryKey: ["me", "cycles"],
+    queryFn: () => apiGet<EmployeeCycleSummary[]>("/me/cycles?limit=7"),
+  });
+  const selection = resolveActiveCycleSelection(
+    cyclesQuery.data,
+    selectedMode,
+    selectedPreviousStart,
+  );
   const currentQuery = useQuery({
     queryKey: ["me", "report", "cycle", "current"],
     queryFn: () => apiGet<EmployeeReport>("/me/report?cycle=current"),
   });
   const previousQuery = useQuery({
-    queryKey: ["me", "report", "cycle", "previous"],
-    queryFn: () => apiGet<EmployeeReport>("/me/report?cycle=previous"),
+    queryKey: ["me", "report", "cycle_start", selection.selectedPreviousCycle?.cycle_start ?? ""],
+    enabled: selection.activeMode === "previous" && Boolean(selection.selectedPreviousCycle?.cycle_start),
+    queryFn: () =>
+      apiGet<EmployeeReport>(
+        `/me/report?cycle_start=${encodeURIComponent(selection.selectedPreviousCycle!.cycle_start)}`,
+      ),
   });
-
-  const currentAttendance = currentQuery.data?.attendance;
-  const previousAttendance = previousQuery.data?.attendance;
-  const hasPreviousCycle = Boolean(
-    currentAttendance &&
-      previousAttendance &&
-      previousAttendance.cycle_start !== currentAttendance.cycle_start &&
-      previousAttendance.cycle_end >= (currentQuery.data?.employee.hire_date ?? ""),
-  );
-  const activeCycle =
-    selectedCycle === "previous" && hasPreviousCycle ? "previous" : "current";
 
   return (
     <FadeIn>
       <PageHeader
         title="سجلي"
-        description="سجل الحضور والانصراف للدورة الحالية والسابقة."
+        description="سجل الحضور والانصراف للدورة الحالية ودورات الموظف السابقة (آخر ٦ دورات)."
         testid="my-log-title"
       />
 
-      <Tabs
-        value={activeCycle}
-        onValueChange={(value) => setSelectedCycle(value as CycleSelection)}
-        className="mt-4"
-      >
-        <TabsList className="grid w-full grid-cols-2" data-testid="my-log-cycle-tabs">
-          <TabsTrigger value="current" data-testid="my-log-current-tab">
-            الدورة الحالية
-          </TabsTrigger>
-          <TabsTrigger
-            value="previous"
-            disabled={!hasPreviousCycle}
-            data-testid="my-log-previous-tab"
-          >
-            الدورة السابقة
-          </TabsTrigger>
-        </TabsList>
-        {previousQuery.isError ? (
+      <div className="mt-4">
+        <CycleSwitcher
+          cycles={cyclesQuery.data}
+          mode={selectedMode}
+          selectedPreviousStart={selectedPreviousStart}
+          onModeChange={setSelectedMode}
+          onPreviousCycleChange={setSelectedPreviousStart}
+          isLoading={cyclesQuery.isLoading}
+          hasError={cyclesQuery.isError}
+          label="اختيار دورة السجل"
+          testidPrefix="my-log"
+        />
+        {cyclesQuery.isError ? (
           <p className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">
-            تعذّر تحميل سجل الدورة السابقة.
+            تعذّر تحميل دورات الموظف السابقة.
           </p>
         ) : (
-          !previousQuery.isLoading &&
-          currentAttendance &&
-          previousAttendance &&
-          !hasPreviousCycle && (
+          cyclesQuery.isSuccess &&
+          !selection.hasPreviousCycles && (
             <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500">
-              لا توجد دورة سابقة ضمن فترة عملك بعد.
+              لا توجد دورات سابقة ضمن فترة عملك بعد.
             </p>
           )
         )}
-        <TabsContent value="current" className="mt-0">
+
+        {selection.activeMode === "previous" && selection.hasPreviousCycles ? (
+          <CycleLog
+            report={previousQuery.data}
+            isLoading={previousQuery.isLoading}
+            isError={previousQuery.isError}
+            label="دورات الموظف السابقة"
+            testid="my-log-previous"
+          />
+        ) : (
           <CycleLog
             report={currentQuery.data}
             isLoading={currentQuery.isLoading}
@@ -252,21 +257,8 @@ export default function MyLog() {
             label="الدورة الحالية"
             testid="my-log-current"
           />
-        </TabsContent>
-        <TabsContent value="previous" className="mt-0">
-          {hasPreviousCycle ? (
-            <CycleLog
-              report={previousQuery.data}
-              isLoading={previousQuery.isLoading}
-              isError={previousQuery.isError}
-              label="الدورة السابقة"
-              testid="my-log-previous"
-            />
-          ) : (
-            null
-          )}
-        </TabsContent>
-      </Tabs>
+        )}
+      </div>
     </FadeIn>
   );
 }

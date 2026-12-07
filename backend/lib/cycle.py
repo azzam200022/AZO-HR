@@ -70,3 +70,24 @@ def employee_pay_cycles(
         cycles.append((prev_start, prev_end))
         start = prev_start
     return cycles
+
+
+def resolve_cycle_bounds(
+    employee: dict,
+    *,
+    cycle: CyclePeriod | None = None,
+    cycle_start: str | None = None,
+    on: str | None = None,
+    limit: int = 36,
+) -> tuple[str, str]:
+    """Resolve an explicit cycle_start or named CyclePeriod ('current' | 'previous')."""
+    reference = on or today_iso()
+    if cycle_start is not None:
+        clean = cycle_start.strip()
+        for start, end in employee_pay_cycles(employee, reference, limit=limit):
+            if start == clean:
+                return start, end
+        raise ValueError("الدورة المحددة غير صالحة لهذا الموظف")
+    if cycle is not None:
+        return report_cycle_bounds(employee, cycle, reference)
+    return pay_cycle(employee, reference)

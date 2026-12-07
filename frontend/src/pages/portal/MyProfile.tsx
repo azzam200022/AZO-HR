@@ -12,82 +12,56 @@ import {
   getIconClickSoundEnabled,
   saveIconClickSoundEnabled,
 } from "@/lib/icon-click-sound";
-import type { EmployeeReport, TrackingConsent } from "@/lib/types";
+import { resolveActiveCycleSelection, type CycleMode } from "@/lib/employee-cycles";
+import type { EmployeeCycleSummary, EmployeeReport, TrackingConsent } from "@/lib/types";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FadeIn, PageHeader } from "@/components/shared";
 import EmployeeReportPanel from "@/components/EmployeeReportPanel";
 import DeleteAccountCard from "@/components/DeleteAccountCard";
 import { LocationDisclosureDialog } from "@/components/LocationDisclosureDialog";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { CycleSwitcher } from "@/components/CycleSwitcher";
 
-type CycleSelection = "current" | "previous";
 
-function CycleSelector({
-  label,
-  value,
-  onChange,
-  hasPreviousCycle,
-  testidPrefix,
-}: {
-  label: string;
-  value: CycleSelection;
-  onChange: (value: CycleSelection) => void;
-  hasPreviousCycle: boolean;
-  testidPrefix: string;
-}) {
-  return (
-    <Tabs
-      value={value}
-      onValueChange={(next) => onChange(next as CycleSelection)}
-      className="w-full"
-    >
-      <TabsList
-        className="grid w-full grid-cols-2"
-        aria-label={label}
-        data-testid={`${testidPrefix}-cycle-tabs`}
-      >
-        <TabsTrigger value="current" data-testid={`${testidPrefix}-current-cycle`}>
-          الدورة الحالية
-        </TabsTrigger>
-        <TabsTrigger
-          value="previous"
-          disabled={!hasPreviousCycle}
-          data-testid={`${testidPrefix}-previous-cycle`}
-        >
-          الدورة السابقة
-        </TabsTrigger>
-      </TabsList>
-    </Tabs>
-  );
-}
 
 /** The employee's own profile and cycle-by-cycle reports. */
 export default function MyProfile() {
   const queryClient = useQueryClient();
-  const [selectedAdjustmentsCycle, setSelectedAdjustmentsCycle] = useState<CycleSelection>("current");
-  const [selectedAttendanceCycle, setSelectedAttendanceCycle] = useState<CycleSelection>("current");
+  const [selectedAdjustmentsMode, setSelectedAdjustmentsMode] = useState<CycleMode>("current");
+  const [selectedAdjustmentsPrevStart, setSelectedAdjustmentsPrevStart] = useState("");
+  const [selectedAttendanceMode, setSelectedAttendanceMode] = useState<CycleMode>("current");
+  const [selectedAttendancePrevStart, setSelectedAttendancePrevStart] = useState("");
   const [appSoundMuted, setAppSoundMuted] = useState(() => !getIconClickSoundEnabled());
   const [disclosureOpen, setDisclosureOpen] = useState(false);
+  const cyclesQuery = useQuery({
+    queryKey: ["me", "cycles"],
+    queryFn: () => apiGet<EmployeeCycleSummary[]>("/me/cycles?limit=7"),
+  });
+  const adjSelection = resolveActiveCycleSelection(
+    cyclesQuery.data,
+    selectedAdjustmentsMode,
+    selectedAdjustmentsPrevStart,
+  );
+  const attSelection = resolveActiveCycleSelection(
+    cyclesQuery.data,
+    selectedAttendanceMode,
+    selectedAttendancePrevStart,
+  );
   const currentReportQuery = useQuery({
     queryKey: ["me", "report", "cycle", "current"],
     queryFn: () => apiGet<EmployeeReport>("/me/report?cycle=current"),
   });
   const previousReportQuery = useQuery({
-    queryKey: ["me", "report", "cycle", "previous"],
-    queryFn: () => apiGet<EmployeeReport>("/me/report?cycle=previous"),
+    queryKey: ["me", "report", "cycle_start", attSelection.selectedPreviousCycle?.cycle_start ?? ""],
+    enabled: attSelection.activeMode === "previous" && Boolean(attSelection.selectedPreviousCycle?.cycle_start),
+    queryFn: () =>
+      apiGet<EmployeeReport>(
+        `/me/report?cycle_start=${encodeURIComponent(attSelection.selectedPreviousCycle!.cycle_start)}`,
+      ),
   });
-  const currentAttendance = currentReportQuery.data?.attendance;
-  const previousAttendance = previousReportQuery.data?.attendance;
-  const hasPreviousCycle = Boolean(
-    currentAttendance &&
-      previousAttendance &&
-      previousAttendance.cycle_start !== currentAttendance.cycle_start &&
-      previousAttendance.cycle_end >= (currentReportQuery.data?.employee.hire_date ?? ""),
-  );
-  const activeAdjustmentsCycle =
-    selectedAdjustmentsCycle === "previous" && hasPreviousCycle ? "previous" : "current";
-  const activeAttendanceCycle =
-    selectedAttendanceCycle === "previous" && hasPreviousCycle ? "previous" : "current";
+  const adjustmentsPath =
+    adjSelection.activeMode === "previous" && adjSelection.selectedPreviousCycle
+      ? `/me/adjustments?cycle_start=${encodeURIComponent(adjSelection.selectedPreviousCycle.cycle_start)}`
+      : "/me/adjustments?cycle=current";
   const trackingConsentQuery = useQuery({
     queryKey: ["me", "tracking-consent"],
     queryFn: () => apiGet<TrackingConsent>("/me/tracking-consent"),
@@ -117,34 +91,53 @@ export default function MyProfile() {
         <EmployeeReportPanel
           report={currentReportQuery.data}
           attendanceReport={
-            activeAttendanceCycle === "previous"
+            attSelection.activeMode === "previous"
               ? previousReportQuery.data?.attendance
               : undefined
           }
-          isLoading={currentReportQuery.isLoading}
-          adjustmentsPath={`/me/adjustments?cycle=${activeAdjustmentsCycle}`}
+          isLoading={
+            currentReportQuery.isLoading ||
+            (attSelection.activeMode === "previous" && previousReportQuery.isLoading)
+          }
+          adjustmentsPath={adjustmentsPath}
           showIdentity={true}
           showAttendanceLog={false}
           showMonthPicker={false}
           showLeaveBalance={false}
-          reportLabel={`تقرير حضور الدورة ${activeAttendanceCycle === "current" ? "الحالية" : "السابقة"}`}
+          reportLabel={
+            attSelection.activeMode === "current"
+              ? "تقرير حضور الدورة الحالية"
+              : "تقرير حضور دورات الموظف السابقة"
+          }
           adjustmentsCycleSelector={
-            <CycleSelector
-              label="دورة الحوافز والخصومات"
-              value={activeAdjustmentsCycle}
-              onChange={setSelectedAdjustmentsCycle}
-              hasPreviousCycle={hasPreviousCycle}
-              testidPrefix="my-profile-adjustments"
-            />
+            <div className="mb-2">
+              <CycleSwitcher
+                cycles={cyclesQuery.data}
+                mode={selectedAdjustmentsMode}
+                selectedPreviousStart={selectedAdjustmentsPrevStart}
+                onModeChange={setSelectedAdjustmentsMode}
+                onPreviousCycleChange={setSelectedAdjustmentsPrevStart}
+                isLoading={cyclesQuery.isLoading}
+                hasError={cyclesQuery.isError}
+                label="دورة الحوافز والخصومات"
+                testidPrefix="my-profile-adjustments"
+              />
+            </div>
           }
           attendanceCycleSelector={
-            <CycleSelector
-              label="دورة الحضور"
-              value={activeAttendanceCycle}
-              onChange={setSelectedAttendanceCycle}
-              hasPreviousCycle={hasPreviousCycle}
-              testidPrefix="my-profile-attendance"
-            />
+            <div className="mb-2">
+              <CycleSwitcher
+                cycles={cyclesQuery.data}
+                mode={selectedAttendanceMode}
+                selectedPreviousStart={selectedAttendancePrevStart}
+                onModeChange={setSelectedAttendanceMode}
+                onPreviousCycleChange={setSelectedAttendancePrevStart}
+                isLoading={cyclesQuery.isLoading}
+                hasError={cyclesQuery.isError}
+                label="دورة الحضور"
+                testidPrefix="my-profile-attendance"
+              />
+            </div>
           }
         />
       </div>

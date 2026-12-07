@@ -2,7 +2,7 @@
 (/employees/{id}/report) — one implementation, two audiences."""
 
 from lib.attendance_calendar import daily_attendance_records
-from lib.cycle import CyclePeriod, pay_cycle, report_cycle_bounds
+from lib.cycle import CyclePeriod, pay_cycle, resolve_cycle_bounds
 from lib.dates import aware, current_month, now_time, today_iso
 from lib.db import db
 from lib.leave_cycle import cycle_bounds, overlaps_cycle
@@ -43,11 +43,18 @@ async def build_report(
     employee: dict,
     month: str | None = None,
     cycle: CyclePeriod | None = None,
+    cycle_start: str | None = None,
 ) -> EmployeeReport:
     """Report for one employee pay cycle, or the cycle selected by `month`."""
     today = today_iso()
-    if cycle:
-        cycle_start, cycle_end = report_cycle_bounds(employee, cycle, today)
+    if cycle or cycle_start is not None:
+        resolved_start, cycle_end = resolve_cycle_bounds(
+            employee,
+            cycle=cycle,
+            cycle_start=cycle_start,
+            on=today,
+        )
+        cycle_start = resolved_start
         month = cycle_start[:7]
     else:
         month = month or current_month()

@@ -25,10 +25,12 @@ import {
   isFreshBrowserLocationFix,
 } from "@/lib/browser-location";
 import { onsiteDurationSeconds } from "@/lib/attendance-duration";
+import { resolveActiveCycleSelection, type CycleMode } from "@/lib/employee-cycles";
 import {
   ATTENDANCE_STATUS_LABELS,
   EMPLOYEE_PAYROLL_STATUS_LABELS,
   type AttendanceRecord,
+  type EmployeeCycleSummary,
   type EmployeeReport,
   type PayrollItem,
   type PresenceStatus,
@@ -38,6 +40,7 @@ import {
 } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { CardSection, EmptyState, FadeIn, LoadingBlock, StatusBadge } from "@/components/shared";
+import { CycleSwitcher, PreviousCycleSelect } from "@/components/CycleSwitcher";
 
 /** Center tab: the punch screen. */
 export default function MyAttendance() {
@@ -66,14 +69,32 @@ export default function MyAttendance() {
     queryKey: ["me", "report", "cycle", "current"],
     queryFn: () => apiGet<EmployeeReport>("/me/report?cycle=current"),
   });
-  const previousProfileQuery = useQuery({
-    queryKey: ["me", "report", "cycle", "previous"],
-    queryFn: () => apiGet<EmployeeReport>("/me/report?cycle=previous"),
+  const cyclesQuery = useQuery({
+    queryKey: ["me", "cycles"],
+    queryFn: () => apiGet<EmployeeCycleSummary[]>("/me/cycles?limit=7"),
   });
-  const [payslipCycle, setPayslipCycle] = useState<"current" | "previous">("current");
+  const [payslipCycleMode, setPayslipCycleMode] = useState<CycleMode>("current");
+  const [selectedPreviousStart, setSelectedPreviousStart] = useState("");
+  const payslipSelection = resolveActiveCycleSelection(
+    cyclesQuery.data,
+    payslipCycleMode,
+    selectedPreviousStart,
+  );
+  const selectedPayslipCycleStart = payslipSelection.activeCycle?.cycle_start ?? "";
   const payrollQuery = useQuery({
-    queryKey: ["me", "payroll", "cycle", payslipCycle],
-    queryFn: () => apiGet<PayrollItem[]>(`/me/payroll?cycle=${payslipCycle}`),
+    queryKey: [
+      "me",
+      "payroll",
+      "cycle",
+      payslipSelection.activeMode,
+      selectedPayslipCycleStart,
+    ],
+    queryFn: () =>
+      apiGet<PayrollItem[]>(
+        payslipSelection.activeMode === "previous" && selectedPayslipCycleStart
+          ? `/me/payroll?cycle_start=${encodeURIComponent(selectedPayslipCycleStart)}`
+          : "/me/payroll?cycle=current",
+      ),
   });
   const allPayrollQuery = useQuery({
     queryKey: ["me", "payroll", "all"],
@@ -117,24 +138,16 @@ export default function MyAttendance() {
     },
     onError: (error) => toast.error(errorText(error)),
   });
-  const currentReportCycle = profileQuery.data?.attendance;
-  const previousReportCycle = previousProfileQuery.data?.attendance;
-  const hasPreviousCycle = Boolean(
-    currentReportCycle &&
-      previousReportCycle &&
-      previousReportCycle.cycle_start !== currentReportCycle.cycle_start &&
-      previousReportCycle.cycle_end >= (profileQuery.data?.employee.hire_date ?? ""),
-  );
-  const selectedReportCycle = payslipCycle === "previous" ? previousReportCycle : currentReportCycle;
-  const selectedCycleReportLoading =
-    profileQuery.isFetching || (payslipCycle === "previous" && previousProfileQuery.isFetching);
-  const selectedCycleReportError =
-    profileQuery.isError || (payslipCycle === "previous" && previousProfileQuery.isError);
+  const selectedReportCycle =
+    payslipSelection.activeMode === "previous"
+      ? payslipSelection.selectedPreviousCycle
+      : (payslipSelection.currentCycle ?? profileQuery.data?.attendance);
+  const selectedCycleReportLoading = cyclesQuery.isFetching;
+  const selectedCycleReportError = cyclesQuery.isError;
   const noPreviousCycle =
-    payslipCycle === "previous" &&
-    profileQuery.isSuccess &&
-    previousProfileQuery.isSuccess &&
-    !hasPreviousCycle;
+    payslipCycleMode === "previous" &&
+    cyclesQuery.isSuccess &&
+    !payslipSelection.hasPreviousCycles;
   const payslipMatchesSelectedCycle = Boolean(
     payslip &&
       selectedReportCycle &&
@@ -494,36 +507,30 @@ export default function MyAttendance() {
         testid="my-payslip-card"
         className="mt-6"
         action={
-          <div
-            className="flex items-center gap-1"
-            role="group"
-            aria-label="اختيار دورة المسير"
-            data-testid="payslip-cycle-switcher"
-          >
-            <Button
-              type="button"
-              size="sm"
-              variant={payslipCycle === "current" ? "default" : "outline"}
-              aria-pressed={payslipCycle === "current"}
-              onClick={() => setPayslipCycle("current")}
-              data-testid="payslip-cycle-current"
-            >
-              الدورة الحالية
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={payslipCycle === "previous" ? "default" : "outline"}
-              aria-pressed={payslipCycle === "previous"}
-              disabled={profileQuery.isFetching || previousProfileQuery.isFetching}
-              onClick={() => setPayslipCycle("previous")}
-              data-testid="payslip-cycle-previous"
-            >
-              الدورة السابقة
-            </Button>
-          </div>
+          <CycleSwitcher
+            cycles={cyclesQuery.data}
+            mode={payslipCycleMode}
+            selectedPreviousStart={selectedPreviousStart}
+            onModeChange={setPayslipCycleMode}
+            onPreviousCycleChange={setSelectedPreviousStart}
+            isLoading={cyclesQuery.isLoading}
+            hasError={cyclesQuery.isError}
+            label="اختيار دورة المسير"
+            testidPrefix="payslip"
+            showPreviousSelect={false}
+          />
         }
       >
+        {payslipSelection.activeMode === "previous" && (
+          <div className="mb-3">
+            <PreviousCycleSelect
+              previousCycles={payslipSelection.previousCycles}
+              selectedPreviousCycle={payslipSelection.selectedPreviousCycle}
+              onPreviousCycleChange={setSelectedPreviousStart}
+              testidPrefix="payslip"
+            />
+          </div>
+        )}
         {pendingReceiptPayslips.length > 0 && (
           <div className="mb-4 space-y-2" data-testid="pending-receipt-payslips">
             {pendingReceiptPayslips.map((pending) => (
@@ -568,8 +575,8 @@ export default function MyAttendance() {
           />
         ) : noPreviousCycle ? (
           <EmptyState
-            title="هذا الموظف لا يملك دورة سابقة"
-            description="لا توجد دورة سابقة لعرض مسير الراتب."
+            title="هذا الموظف لا يملك دورات سابقة"
+            description="لا توجد دورات سابقة لعرض مسير الراتب."
           />
         ) : payrollQuery.isError ? (
           <EmptyState
@@ -578,7 +585,7 @@ export default function MyAttendance() {
           />
         ) : !payslip || !payslipMatchesSelectedCycle ? (
           <EmptyState
-            title={`لا يوجد مسير للدورة ${payslipCycle === "current" ? "الحالية" : "السابقة"}`}
+            title={`لا يوجد مسير للدورة ${payslipSelection.activeMode === "current" ? "الحالية" : "السابقة المختارة"}`}
             description={
               payslip
                 ? "المسير المستلم لا يطابق نطاق الدورة المختارة."
