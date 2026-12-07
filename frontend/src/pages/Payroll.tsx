@@ -1,9 +1,19 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { BadgeCheck, FileSpreadsheet, Gift, History, Pencil, Trash2 } from "lucide-react";
+import {
+  BadgeCheck,
+  FileSpreadsheet,
+  FileText,
+  Gift,
+  History,
+  Pencil,
+  Search,
+  Trash2,
+} from "lucide-react";
 
-import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api";
+import { apiDelete, apiGet, apiPatch, apiPost, getApiOrigin } from "@/lib/api";
+import EmployeeAvatar from "@/components/EmployeeAvatar";
 import {
   currentMonthStr,
   errorText,
@@ -33,6 +43,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import {
@@ -72,6 +89,9 @@ export default function Payroll() {
   const [payCycleStart, setPayCycleStart] = useState("");
   const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
   const [historyEmployeeId, setHistoryEmployeeId] = useState("");
+  const [detailsFor, setDetailsFor] = useState<PayrollItem | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
 
   const itemsQuery = useQuery({
     queryKey: ["payroll", month],
@@ -85,7 +105,22 @@ export default function Payroll() {
   const items = itemsQuery.data ?? [];
   const employees = employeesQuery.data ?? [];
   const activeEmployees = employees.filter((e) => e.status === "active");
-  const employeeName = (id: string) => employees.find((e) => e.id === id)?.name ?? "—";
+  const employeeById = (id: string) => employees.find((e) => e.id === id);
+  const employeeName = (id: string) => employeeById(id)?.name ?? "—";
+  const filteredItems = items.filter((item) => {
+    const emp = employeeById(item.employee_id);
+    const matchesStatus = statusFilter === "all" || item.status === statusFilter;
+    const term = search.trim().toLowerCase();
+    const matchesSearch =
+      !term ||
+      (emp?.name ?? "").toLowerCase().includes(term) ||
+      (emp?.job_title ?? "").toLowerCase().includes(term);
+    return matchesStatus && matchesSearch;
+  });
+  const activeDetailsItem = detailsFor
+    ? (items.find((i) => i.id === detailsFor.id) ?? detailsFor)
+    : null;
+  const detailsEmployee = activeDetailsItem ? employeeById(activeDetailsItem.employee_id) : undefined;
 
   const cyclesQuery = useQuery({
     queryKey: ["payroll", "cycles", payEmployeeId],
@@ -302,6 +337,34 @@ export default function Payroll() {
         }
       />
 
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <div className="relative min-w-56 flex-1">
+          <Search className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="ابحث باسم الموظف أو المسمى الوظيفي..."
+            className="ps-9"
+            data-testid="payroll-search-input"
+          />
+        </div>
+        <Select value={statusFilter} onValueChange={(value: string) => setStatusFilter(value)}>
+          <SelectTrigger className="w-44" data-testid="payroll-status-filter">
+            <SelectValue>
+              {(v: string) =>
+                v === "all" ? "كل الحالات" : PAYROLL_STATUS_LABELS[v as PayrollStatus]
+              }
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">كل الحالات</SelectItem>
+            <SelectItem value="draft">مسوّدة</SelectItem>
+            <SelectItem value="pending_receipt">بانتظار الاستلام</SelectItem>
+            <SelectItem value="paid">تم الدفع</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
       <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
           <p className="text-xs text-slate-500">عدد البنود</p>
@@ -330,153 +393,237 @@ export default function Payroll() {
           title="لا يوجد مسير لهذا الشهر"
           description="اضغط «توليد وتحديث المسير» لإنشاء بنود الرواتب، أو «اعتماد دفع» لتحديد دورة موظف."
         />
+      ) : filteredItems.length === 0 ? (
+        <EmptyState
+          title="لا توجد نتائج مطابقة"
+          description="جرّب تغيير عبارة البحث أو فلتر الحالة."
+        />
       ) : (
-        <div className="rounded-2xl border border-slate-200 bg-white shadow-xs">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>الموظف</TableHead>
-                <TableHead>الأساسي</TableHead>
-                <TableHead>البدلات</TableHead>
-                <TableHead>الدورة</TableHead>
-                <TableHead>الاستقطاعات</TableHead>
-                <TableHead>حوافز / خصومات</TableHead>
-                <TableHead>دقائق التأخير</TableHead>
-                <TableHead>خصم التأخير</TableHead>
-                <TableHead>خصم الغياب</TableHead>
-                <TableHead>الصافي</TableHead>
-                <TableHead>الحالة</TableHead>
-                <TableHead className="text-end">إجراءات</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((item) => (
-                <TableRow key={item.id} data-testid={`payroll-row-${item.id}`}>
-                  <TableCell className="text-sm font-semibold text-slate-900">
-                    {employeeName(item.employee_id)}
-                  </TableCell>
-                  <TableCell className="text-sm tabular-nums text-slate-600">
-                    {formatIQD(item.base_salary)}
-                  </TableCell>
-                  <TableCell className="text-sm tabular-nums text-slate-600">
-                    {formatIQD(item.allowances)}
-                  </TableCell>
-                  <TableCell
-                    className="text-[11px] tabular-nums text-slate-500"
-                    dir="ltr"
-                    data-testid={`payroll-cycle-${item.id}`}
-                  >
-                    {item.cycle_start ? `${fmtDate(item.cycle_start)} ← ${fmtDate(item.cycle_end)}` : "—"}
-                  </TableCell>
-                  <TableCell className="text-sm tabular-nums text-red-700">
-                    {formatIQD(item.deductions)}
-                  </TableCell>
-                  <TableCell className="text-xs tabular-nums" data-testid={`payroll-adjustments-${item.id}`}>
-                    {item.bonus_total > 0 && (
-                      <span className="block text-emerald-700">+{formatIQD(item.bonus_total)}</span>
-                    )}
-                    {item.adjustment_deductions > 0 && (
-                      <span className="block text-rose-700">−{formatIQD(item.adjustment_deductions)}</span>
-                    )}
-                    {item.bonus_total === 0 && item.adjustment_deductions === 0 && (
-                      <span className="text-slate-400">—</span>
-                    )}
-                  </TableCell>
-                  <TableCell
-                    className="text-sm tabular-nums text-slate-600"
-                    data-testid={`payroll-late-minutes-${item.id}`}
-                  >
-                    {item.late_minutes + item.away_minutes > 0 ? (
-                      <span className="inline-flex flex-col">
-                        <span className="text-amber-700">{lateLabel(item.late_minutes + item.away_minutes)}</span>
-                        {item.away_minutes > 0 && (
-                          <span className="text-[10px] text-rose-600">
-                            منها {lateLabel(item.away_minutes)} خارج الموقع
-                          </span>
-                        )}
-                      </span>
-                    ) : (
-                      <span className="text-emerald-700">في الوقت</span>
-                    )}
-                  </TableCell>
-                  <TableCell
-                    className="text-sm tabular-nums text-rose-700"
-                    data-testid={`payroll-late-deduction-${item.id}`}
-                  >
-                    {item.late_deduction > 0 ? formatIQD(item.late_deduction) : <span className="text-slate-400">—</span>}
-                  </TableCell>
-                  <TableCell
-                    className="text-sm tabular-nums text-rose-700"
-                    data-testid={`payroll-absence-deduction-${item.id}`}
-                  >
-                    {item.absence_deduction > 0 ? (
-                      <span className="inline-flex flex-col">
-                        <span>{formatIQD(item.absence_deduction)}</span>
-                        <span className="text-[10px] text-rose-500">
-                          {formatNumber(item.absence_days)} يوم غياب
-                        </span>
-                      </span>
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-sm font-bold tabular-nums text-slate-900">
-                    {formatIQD(item.net)}
-                  </TableCell>
-                  <TableCell>
+        <>
+          {/* Mobile card list (zero horizontal scrolling, matching Employees layout) */}
+          <div className="grid gap-3 md:hidden" data-testid="payroll-mobile-list">
+            {filteredItems.map((item) => {
+              const emp = employeeById(item.employee_id);
+              return (
+                <div
+                  key={item.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
+                  data-testid={`payroll-card-${item.id}`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <EmployeeAvatar
+                        name={emp?.name ?? "—"}
+                        photoUrl={
+                          emp?.has_photo
+                            ? `${getApiOrigin()}/api/employees/${emp.id}/photo`
+                            : undefined
+                        }
+                        testId={`payroll-mobile-avatar-${item.id}`}
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-slate-900">
+                          {emp?.name ?? "—"}
+                        </p>
+                        <p className="mt-0.5 truncate text-xs text-slate-500">
+                          {emp?.job_title || "—"}
+                        </p>
+                        <p className="mt-1 text-[11px] tabular-nums text-slate-500" dir="ltr">
+                          {item.cycle_start
+                            ? `${fmtDate(item.cycle_start)} ← ${fmtDate(item.cycle_end)}`
+                            : "—"}
+                        </p>
+                      </div>
+                    </div>
                     <StatusBadge
                       tone={statusTone(item.status)}
                       label={PAYROLL_STATUS_LABELS[item.status]}
-                      testid={`payroll-status-${item.id}`}
+                      testid={`payroll-mobile-status-${item.id}`}
                     />
-                  </TableCell>
-                  <TableCell className="text-end">
-                    <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        onClick={() => openAdjust(item)}
-                        data-testid={`payroll-adjust-btn-${item.id}`}
-                        title="إضافة حافز أو خصم بسبب"
-                      >
-                        <Gift className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        onClick={() => openEdit(item)}
-                        disabled={item.status !== "draft"}
-                        data-testid={`payroll-edit-btn-${item.id}`}
-                        title="تعديل البدلات والاستقطاعات"
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => openPayDialog(item.employee_id, item.cycle_start)}
-                        data-testid={`payroll-mark-paid-btn-${item.id}`}
-                      >
-                        <BadgeCheck className="h-4 w-4" />
-                        اعتماد الدفع
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => openHistoryDialog(item.employee_id)}
-                        data-testid={`payroll-history-btn-${item.id}`}
-                        title="عرض تاريخ دفع الدورات"
-                      >
-                        <History className="h-4 w-4" />
-                        تاريخ الدفع
-                      </Button>
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs">
+                    <div>
+                      <span className="block text-[11px] text-slate-500">الصافي</span>
+                      <span className="font-bold tabular-nums text-teal-800">
+                        {formatIQD(item.net)}
+                      </span>
                     </div>
-                  </TableCell>
+                    <div>
+                      <span className="block text-[11px] text-slate-500">الأساسي</span>
+                      <span className="font-semibold tabular-nums text-slate-700">
+                        {formatIQD(item.base_salary)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setDetailsFor(item)}
+                      data-testid={`payroll-mobile-details-btn-${item.id}`}
+                    >
+                      <FileText className="h-4 w-4" />
+                      تفاصيل
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openAdjust(item)}
+                      data-testid={`payroll-mobile-adjust-btn-${item.id}`}
+                    >
+                      <Gift className="h-4 w-4" />
+                      حافز / خصم
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openPayDialog(item.employee_id, item.cycle_start)}
+                      data-testid={`payroll-mobile-mark-paid-btn-${item.id}`}
+                    >
+                      <BadgeCheck className="h-4 w-4" />
+                      اعتماد الدفع
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => openHistoryDialog(item.employee_id)}
+                      data-testid={`payroll-mobile-history-btn-${item.id}`}
+                    >
+                      <History className="h-4 w-4" />
+                      تاريخ الدفع
+                    </Button>
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      onClick={() => openEdit(item)}
+                      disabled={item.status !== "draft"}
+                      data-testid={`payroll-mobile-edit-btn-${item.id}`}
+                      title="تعديل البدلات والاستقطاعات"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Compact desktop table without horizontal overflow */}
+          <div className="hidden rounded-2xl border border-slate-200 bg-white shadow-xs md:block">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>الموظف</TableHead>
+                  <TableHead>الدورة</TableHead>
+                  <TableHead>الصافي</TableHead>
+                  <TableHead>الحالة</TableHead>
+                  <TableHead className="text-end">إجراءات</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+              </TableHeader>
+              <TableBody>
+                {filteredItems.map((item) => {
+                  const emp = employeeById(item.employee_id);
+                  return (
+                    <TableRow key={item.id} data-testid={`payroll-row-${item.id}`}>
+                      <TableCell>
+                        <div className="flex items-center gap-3">
+                          <EmployeeAvatar
+                            name={emp?.name ?? "—"}
+                            photoUrl={
+                              emp?.has_photo
+                                ? `${getApiOrigin()}/api/employees/${emp.id}/photo`
+                                : undefined
+                            }
+                            testId={`payroll-avatar-${item.id}`}
+                          />
+                          <div>
+                            <p className="text-sm font-semibold text-slate-900">
+                              {emp?.name ?? "—"}
+                            </p>
+                            <p className="text-xs text-slate-500">{emp?.job_title || "—"}</p>
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell
+                        className="text-xs tabular-nums text-slate-600"
+                        dir="ltr"
+                        data-testid={`payroll-cycle-${item.id}`}
+                      >
+                        {item.cycle_start
+                          ? `${fmtDate(item.cycle_start)} ← ${fmtDate(item.cycle_end)}`
+                          : "—"}
+                      </TableCell>
+                      <TableCell className="text-sm font-bold tabular-nums text-slate-900">
+                        {formatIQD(item.net)}
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge
+                          tone={statusTone(item.status)}
+                          label={PAYROLL_STATUS_LABELS[item.status]}
+                          testid={`payroll-status-${item.id}`}
+                        />
+                      </TableCell>
+                      <TableCell className="text-end">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setDetailsFor(item)}
+                            data-testid={`payroll-details-btn-${item.id}`}
+                          >
+                            <FileText className="h-4 w-4" />
+                            تفاصيل
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openAdjust(item)}
+                            data-testid={`payroll-adjust-btn-${item.id}`}
+                            title="إضافة حافز أو خصم بسبب"
+                          >
+                            <Gift className="h-4 w-4" />
+                            حافز / خصم
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openPayDialog(item.employee_id, item.cycle_start)}
+                            data-testid={`payroll-mark-paid-btn-${item.id}`}
+                          >
+                            <BadgeCheck className="h-4 w-4" />
+                            اعتماد الدفع
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => openHistoryDialog(item.employee_id)}
+                            data-testid={`payroll-history-btn-${item.id}`}
+                            title="عرض تاريخ دفع الدورات"
+                          >
+                            <History className="h-4 w-4" />
+                            تاريخ الدفع
+                          </Button>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            onClick={() => openEdit(item)}
+                            disabled={item.status !== "draft"}
+                            data-testid={`payroll-edit-btn-${item.id}`}
+                            title="تعديل البدلات والاستقطاعات"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        </>
       )}
 
       {/* Bonus / deduction with a mandatory reason */}
@@ -875,6 +1022,214 @@ export default function Payroll() {
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setHistoryDialogOpen(false)} data-testid="history-close-btn">
+              إغلاق
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Employee Payroll Full Details Dialog */}
+      <Dialog open={activeDetailsItem !== null} onOpenChange={(open) => !open && setDetailsFor(null)}>
+        <DialogContent
+          className="max-h-[calc(100dvh-2rem)] max-w-xl overflow-y-auto overscroll-y-contain"
+          data-testid="payroll-details-dialog"
+        >
+          <DialogHeader>
+            <DialogTitle>
+              تفاصيل راتب: {activeDetailsItem ? employeeName(activeDetailsItem.employee_id) : ""}
+            </DialogTitle>
+            <DialogDescription>
+              ملخص الراتب والحوافز والخصومات والتأخير والغياب للدورة المحددة.
+            </DialogDescription>
+          </DialogHeader>
+
+          {activeDetailsItem && (
+            <div className="space-y-4">
+              <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <EmployeeAvatar
+                    name={detailsEmployee?.name ?? employeeName(activeDetailsItem.employee_id)}
+                    photoUrl={
+                      detailsEmployee?.has_photo
+                        ? `${getApiOrigin()}/api/employees/${detailsEmployee.id}/photo`
+                        : undefined
+                    }
+                    size="md"
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-slate-900">
+                      {detailsEmployee?.name ?? employeeName(activeDetailsItem.employee_id)}
+                    </p>
+                    <p className="truncate text-xs text-slate-600">
+                      {detailsEmployee?.job_title || "—"}
+                    </p>
+                    <p className="mt-1 text-[11px] tabular-nums text-slate-500" dir="ltr">
+                      {activeDetailsItem.cycle_start
+                        ? `${fmtDate(activeDetailsItem.cycle_start)} ← ${fmtDate(activeDetailsItem.cycle_end)}`
+                        : "—"}
+                    </p>
+                  </div>
+                </div>
+                <StatusBadge
+                  tone={statusTone(activeDetailsItem.status)}
+                  label={PAYROLL_STATUS_LABELS[activeDetailsItem.status]}
+                  testid="payroll-details-status"
+                />
+              </section>
+
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="text-[11px] text-slate-500">الراتب الأساسي</p>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-slate-900">
+                    {formatIQD(activeDetailsItem.base_salary)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="text-[11px] text-slate-500">البدلات</p>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-slate-900">
+                    {formatIQD(activeDetailsItem.allowances)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="text-[11px] text-slate-500">الاستقطاعات الثابتة</p>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-red-700">
+                    {formatIQD(activeDetailsItem.deductions)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="text-[11px] text-slate-500">الحوافز</p>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-emerald-700">
+                    {activeDetailsItem.bonus_total > 0
+                      ? `+${formatIQD(activeDetailsItem.bonus_total)}`
+                      : "—"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="text-[11px] text-slate-500">خصومات إدارية</p>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-rose-700">
+                    {activeDetailsItem.adjustment_deductions > 0
+                      ? `−${formatIQD(activeDetailsItem.adjustment_deductions)}`
+                      : "—"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-teal-200 bg-teal-50/70 p-3">
+                  <p className="text-[11px] font-medium text-teal-700">الصافي النهائي</p>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-teal-900">
+                    {formatIQD(activeDetailsItem.net)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+                  <p className="text-[11px] text-slate-500">دقائق التأخير</p>
+                  <p className="mt-1 text-xs font-bold tabular-nums text-slate-800">
+                    {activeDetailsItem.late_minutes + activeDetailsItem.away_minutes > 0
+                      ? lateLabel(activeDetailsItem.late_minutes + activeDetailsItem.away_minutes)
+                      : "في الوقت"}
+                  </p>
+                  {activeDetailsItem.away_minutes > 0 && (
+                    <p className="mt-0.5 text-[10px] text-rose-600">
+                      منها {lateLabel(activeDetailsItem.away_minutes)} خارج الموقع
+                    </p>
+                  )}
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+                  <p className="text-[11px] text-slate-500">خصم التأخير</p>
+                  <p className="mt-1 text-xs font-bold tabular-nums text-rose-700">
+                    {activeDetailsItem.late_deduction > 0
+                      ? formatIQD(activeDetailsItem.late_deduction)
+                      : "—"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+                  <p className="text-[11px] text-slate-500">خصم الغياب</p>
+                  <p className="mt-1 text-xs font-bold tabular-nums text-rose-700">
+                    {activeDetailsItem.absence_deduction > 0
+                      ? formatIQD(activeDetailsItem.absence_deduction)
+                      : "—"}
+                  </p>
+                  {activeDetailsItem.absence_days > 0 && (
+                    <p className="mt-0.5 text-[10px] text-rose-500">
+                      {formatNumber(activeDetailsItem.absence_days)} يوم غياب
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {(activeDetailsItem.payment_approved_at ||
+                activeDetailsItem.received_at ||
+                activeDetailsItem.paid_at) && (
+                <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                  {activeDetailsItem.payment_approved_at && (
+                    <span>
+                      اعتماد الإدارة:{" "}
+                      <strong className="text-slate-900">
+                        {fmtDate(activeDetailsItem.payment_approved_at)}
+                      </strong>
+                    </span>
+                  )}
+                  {(activeDetailsItem.received_at ?? activeDetailsItem.paid_at) && (
+                    <span>
+                      تأكيد استلام الموظف:{" "}
+                      <strong className="text-emerald-800">
+                        {fmtDate((activeDetailsItem.received_at ?? activeDetailsItem.paid_at) as string)}
+                      </strong>
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openAdjust(activeDetailsItem)}
+                  data-testid="payroll-details-adjust-btn"
+                >
+                  <Gift className="h-4 w-4" />
+                  حافز / خصم
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={activeDetailsItem.status !== "draft"}
+                  onClick={() => openEdit(activeDetailsItem)}
+                  data-testid="payroll-details-edit-btn"
+                >
+                  <Pencil className="h-4 w-4" />
+                  تعديل
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    openPayDialog(activeDetailsItem.employee_id, activeDetailsItem.cycle_start)
+                  }
+                  data-testid="payroll-details-pay-btn"
+                >
+                  <BadgeCheck className="h-4 w-4" />
+                  اعتماد الدفع
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => openHistoryDialog(activeDetailsItem.employee_id)}
+                  data-testid="payroll-details-history-btn"
+                >
+                  <History className="h-4 w-4" />
+                  تاريخ الدفع
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setDetailsFor(null)}
+              data-testid="payroll-details-close-btn"
+            >
               إغلاق
             </Button>
           </DialogFooter>
