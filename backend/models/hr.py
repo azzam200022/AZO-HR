@@ -43,6 +43,7 @@ class Employee(BaseModel):
     email: str = ""
     phone: str = ""
     has_photo: bool = False
+    has_password: bool = False
     base_salary: float = Field(default=0, ge=0)
     allowances: float = Field(default=0, ge=0)
     hire_date: str
@@ -94,6 +95,11 @@ class EmployeeCreate(BaseModel):
     def _work_days_valid(cls, value: list[int]) -> list[int]:
         return _validate_work_days(value)  # type: ignore[return-value]
 
+    @field_validator("email")
+    @classmethod
+    def _email_clean(cls, value: str) -> str:
+        return value.strip().lower()
+
     @field_validator("password")
     @classmethod
     def _password_valid(cls, value: str) -> str:
@@ -129,6 +135,11 @@ class EmployeeUpdate(BaseModel):
     monthly_leave_quota: int | None = Field(default=None, ge=0)
     payroll_cycle_start: str | None = None
     can_login: bool | None = None
+
+    @field_validator("email")
+    @classmethod
+    def _email_clean(cls, value: str | None) -> str | None:
+        return value.strip().lower() if value is not None else None
 
     @field_validator("work_days")
     @classmethod
@@ -776,3 +787,21 @@ class DashboardStats(BaseModel):
     leave_breakdown: dict[str, int]
     recent_leaves: list[LeaveWithEmployee]
     top_absent_employees: list[AbsentEmployeeSummary] = []
+
+class SelfPasswordChange(BaseModel):
+    current_password: str = Field(default="", max_length=128)
+    new_password: str = Field(min_length=6, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def _new_password_valid(cls, value: str) -> str:
+        if len(value.strip()) < 6:
+            raise ValueError("كلمة المرور يجب ألا تقل عن 6 أحرف")
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("كلمة المرور طويلة جداً")
+        return value
+
+
+class SelfPasswordResult(BaseModel):
+    ok: bool = True
+    has_password: bool = True

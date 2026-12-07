@@ -137,3 +137,188 @@ async def test_create_employee_retries_access_code_collision(monkeypatch):
 
     assert result.access_code == "MW-2222"
     assert collection.documents[0]["access_code"] == "MW-2222"
+
+
+class _SelfPasswordCollection:
+    def __init__(self, doc):
+        self.doc = doc
+        self.updated = None
+
+    async def find_one(self, query):
+        if self.doc and all(self.doc.get(key) == value for key, value in query.items()):
+            return dict(self.doc)
+        return None
+
+    async def update_one(self, query, update):
+        if self.doc and all(self.doc.get(key) == value for key, value in query.items()):
+            for key, value in update.get("$set", {}).items():
+                self.doc[key] = value
+            self.updated = update
+            return SimpleNamespace(matched_count=1)
+        return SimpleNamespace(matched_count=0)
+
+
+def _principal(employee_id="emp-1"):
+    from lib.auth import Principal
+
+    return Principal(role="employee", employee_id=employee_id, tenant_id="main-workspace")
+
+
+@pytest.mark.asyncio
+async def test_employee_can_set_first_email_password_from_profile(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://localhost:27017")
+    monkeypatch.setenv("DB_NAME", "employee_password_test")
+    from lib.auth import verify_password
+    from models.hr import SelfPasswordChange
+    from routers import me
+
+    doc = {
+        "id": "emp-1",
+        "name": "موظف",
+        "job_title": "محاسب",
+        "email": " Emp@Example.com ",
+        "hire_date": "2026-11-21",
+        "access_code": "MW-1234",
+    }
+    monkeypatch.setattr(me, "db", SimpleNamespace(employees=_SelfPasswordCollection(doc)))
+
+    result = await me.change_my_password(
+        SelfPasswordChange(new_password="new-secret-99"),
+        _principal(),
+    )
+    assert result.ok is True
+    assert result.has_password is True
+    assert doc["email"] == "emp@example.com"
+    assert verify_password("new-secret-99", doc["password_hash"])
+
+
+@pytest.mark.asyncio
+async def test_employee_can_change_existing_email_password_with_current_password(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://localhost:27017")
+    monkeypatch.setenv("DB_NAME", "employee_password_test")
+    from lib.auth import hash_password, verify_password
+    from models.hr import SelfPasswordChange
+    from routers import me
+
+    doc = {
+        "id": "emp-1",
+        "name": "موظف",
+        "job_title": "محاسب",
+        "email": "emp@example.com",
+        "hire_date": "2026-11-21",
+        "access_code": "MW-1234",
+        "password_hash": hash_password("old-secret-11"),
+    }
+    monkeypatch.setattr(me, "db", SimpleNamespace(employees=_SelfPasswordCollection(doc)))
+
+    result = await me.change_my_password(
+        SelfPasswordChange(current_password="old-secret-11", new_password="updated-secret-22"),
+        _principal(),
+    )
+    assert result.ok is True
+    assert verify_password("updated-secret-22", doc["password_hash"])
+    assert not verify_password("old-secret-11", doc["password_hash"])
+
+
+@pytest.mark.asyncio
+async def test_employee_can_change_existing_email_password_with_access_code(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://localhost:27017")
+    monkeypatch.setenv("DB_NAME", "employee_password_test")
+    from lib.auth import hash_password, verify_password
+    from models.hr import SelfPasswordChange
+    from routers import me
+
+    doc = {
+        "id": "emp-1",
+        "name": "موظف",
+        "job_title": "محاسب",
+        "email": "emp@example.com",
+        "hire_date": "2026-11-21",
+        "access_code": "MW-9876",
+        "password_hash": hash_password("old-secret-11"),
+    }
+    monkeypatch.setattr(me, "db", SimpleNamespace(employees=_SelfPasswordCollection(doc)))
+
+    result = await me.change_my_password(
+        SelfPasswordChange(current_password="mw-9876", new_password="code-reset-77"),
+        _principal(),
+    )
+    assert result.ok is True
+    assert verify_password("code-reset-77", doc["password_hash"])
+
+
+@pytest.mark.asyncio
+async def test_employee_password_change_rejects_wrong_credential_and_missing_email(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://localhost:27017")
+    monkeypatch.setenv("DB_NAME", "employee_password_test")
+    from lib.auth import hash_password
+    from models.hr import SelfPasswordChange
+    from routers import me
+
+    doc_with_pw = {
+        "id": "emp-1",
+        "name": "موظف",
+        "job_title": "محاسب",
+        "email": "emp@example.com",
+        "hire_date": "2026-11-21",
+        "access_code": "MW-1234",
+        "password_hash": hash_password("old-secret-11"),
+    }
+    monkeypatch.setattr(me, "db", SimpleNamespace(employees=_SelfPasswordCollection(doc_with_pw)))
+
+    with pytest.raises(HTTPException) as bad_cred:
+        await me.change_my_password(
+            SelfPasswordChange(current_password="wrong-password", new_password="new-secret-99"),
+            _principal(),
+        )
+    assert bad_cred.value.status_code == 401
+
+    doc_no_email = {
+        "id": "emp-1",
+        "name": "موظف",
+        "job_title": "محاسب",
+        "email": "",
+        "hire_date": "2026-11-21",
+        "access_code": "MW-1234",
+    }
+    monkeypatch.setattr(me, "db", SimpleNamespace(employees=_SelfPasswordCollection(doc_no_email)))
+
+    with pytest.raises(HTTPException) as no_email:
+        await me.change_my_password(
+            SelfPasswordChange(new_password="new-secret-99"),
+            _principal(),
+        )
+    assert no_email.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_my_profile_exposes_has_password_without_hash(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://localhost:27017")
+    monkeypatch.setenv("DB_NAME", "employee_password_test")
+    from routers import me
+
+    doc = {
+        "id": "emp-1",
+        "name": "موظف",
+        "job_title": "محاسب",
+        "email": "emp@example.com",
+        "hire_date": "2026-11-21",
+        "password_hash": "$2b$12$hashed",
+    }
+    monkeypatch.setattr(me, "db", SimpleNamespace(employees=_SelfPasswordCollection(doc)))
+
+    profile = await me.my_profile(_principal())
+    dumped = profile.model_dump()
+    assert dumped["has_password"] is True
+    assert "password_hash" not in dumped
+
+
+def test_self_password_change_validates_length_and_bcrypt_limit():
+    from models.hr import SelfPasswordChange
+
+    with pytest.raises(ValidationError):
+        SelfPasswordChange(new_password="12345")
+    with pytest.raises(ValidationError):
+        SelfPasswordChange(new_password="      ")
+    with pytest.raises(ValidationError):
+        SelfPasswordChange(new_password="كلمة" * 10)

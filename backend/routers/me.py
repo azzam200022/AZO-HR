@@ -6,6 +6,7 @@ merely checked.
 """
 
 import re
+import secrets
 from datetime import date, datetime, timezone
 from typing import Literal
 
@@ -13,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pymongo.errors import DuplicateKeyError
 
-from lib.auth import Principal, require_employee
+from lib.auth import Principal, hash_password, require_employee, verify_password
 from lib.employee_photo import employee_photo_response, product_photo_response
 from lib.attendance_calendar import daily_attendance_records
 from lib.cycle import cycle_label, employee_pay_cycles, resolve_cycle_bounds
@@ -61,6 +62,8 @@ from models.hr import (
     PayrollItem,
     PresenceStatus,
     SelfLeaveCreate,
+    SelfPasswordChange,
+    SelfPasswordResult,
     SelfPunch,
     TrackingConsent,
     WorkLocation,
@@ -111,7 +114,42 @@ async def my_profile(principal: Principal = Depends(require_employee)):
     doc = await _my_employee(principal)
     doc["created_at"] = aware(doc.get("created_at"))
     doc["has_photo"] = bool(doc.get("photo_data"))
+    doc["has_password"] = bool(doc.get("password_hash"))
     return Employee(**doc)
+
+
+@router.post("/password", response_model=SelfPasswordResult)
+async def change_my_password(
+    payload: SelfPasswordChange,
+    principal: Principal = Depends(require_employee),
+):
+    """Allow the signed-in employee to set or change their email login password."""
+    employee = await _my_employee(principal)
+    email = (employee.get("email") or "").strip().lower()
+    if not email:
+        raise HTTPException(
+            status_code=400,
+            detail="أضف بريداً إلكترونياً لحسابك أولاً عبر مدير النظام",
+        )
+    existing_hash = employee.get("password_hash") or ""
+    if existing_hash:
+        credential = payload.current_password
+        access_code = (employee.get("access_code") or "").strip().upper()
+        code_matches = bool(
+            access_code
+            and credential.strip()
+            and secrets.compare_digest(credential.strip().upper(), access_code)
+        )
+        if not code_matches and not verify_password(credential, existing_hash):
+            raise HTTPException(
+                status_code=401,
+                detail="كلمة المرور الحالية أو رمز الدخول غير صحيح",
+            )
+    await db.employees.update_one(
+        {"id": principal.employee_id},
+        {"$set": {"email": email, "password_hash": hash_password(payload.new_password)}},
+    )
+    return SelfPasswordResult(ok=True, has_password=True)
 
 
 @router.get("/photo", response_class=Response)

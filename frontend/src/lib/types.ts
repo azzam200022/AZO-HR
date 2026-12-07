@@ -13,6 +13,7 @@ export interface Employee {
   email: string;
   phone: string;
   has_photo?: boolean;
+  has_password?: boolean;
   base_salary: number;
   allowances: number;
   hire_date: string;
@@ -112,6 +113,11 @@ export interface AccessCodeResult {
 
 export interface LogoutResult {
   ok: boolean;
+}
+
+export interface SelfPasswordResult {
+  ok: boolean;
+  has_password: boolean;
 }
 
 export interface WorkLocation {
