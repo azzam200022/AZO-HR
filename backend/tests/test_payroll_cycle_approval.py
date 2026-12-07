@@ -97,13 +97,14 @@ def _fake_db(employees=(), payroll=(), attendance=(), leaves=(), adjustments=())
 
 
 @pytest.mark.asyncio
-async def test_pay_employee_cycle_approves_selected_cycle_and_notifies_employee(monkeypatch):
+async def test_pay_cycle_awaits_employee_receipt_confirmation_before_completing(monkeypatch):
     monkeypatch.setenv("MONGO_URL", "mongodb://localhost:27017")
     monkeypatch.setenv("DB_NAME", "payroll_cycle_test")
 
     from lib import db as db_mod
-    from lib.auth import Principal
     from lib import notify as notify_mod
+    from lib import payroll_rules as payroll_rules_mod
+    from lib.auth import Principal
     from routers import me as me_router
     from routers import payroll as payroll_router
 
@@ -128,8 +129,6 @@ async def test_pay_employee_cycle_approves_selected_cycle_and_notifies_employee(
     }
     fake = _fake_db(employees=[employee], attendance=[attendance_doc])
 
-    from lib import payroll_rules as payroll_rules_mod
-
     monkeypatch.setattr(payroll_router, "db", fake)
     monkeypatch.setattr(payroll_router, "today_iso", lambda: "2026-11-10")
     monkeypatch.setattr(payroll_rules_mod, "today_iso", lambda: "2026-11-10")
@@ -146,47 +145,91 @@ async def test_pay_employee_cycle_approves_selected_cycle_and_notifies_employee(
         ("2026-09-20", "2026-10-19", "unpaid"),
     ]
 
-    paid = await payroll_router.pay_employee_cycle(
+    # Step 1: Manager initiates payment approval -> pending_receipt, NOT paid/archived yet.
+    approved = await payroll_router.pay_employee_cycle(
         PayrollCyclePay(employee_id="emp-1", cycle_start="2026-09-20")
     )
-    assert paid.status == "paid"
-    assert paid.paid_at is not None
-    assert paid.cycle_start == "2026-09-20"
-    assert paid.cycle_end == "2026-10-19"
-    assert paid.archived_days == 1
+    assert approved.status == "pending_receipt"
+    assert approved.payment_approved_at is not None
+    assert approved.paid_at is None
+    assert approved.received_at is None
+    assert approved.archived_days == 0
+    assert len(fake.attendance.docs) == 1
+    assert len(fake.attendance_archive.docs) == 0
+
+    # Manager cannot re-approve while waiting for employee confirmation.
+    with pytest.raises(HTTPException) as pending_exc:
+        await payroll_router.pay_employee_cycle(
+            PayrollCyclePay(employee_id="emp-1", cycle_start="2026-09-20")
+        )
+    assert pending_exc.value.status_code == 409
+
+    # Employee receives notification instructing them to press «تم الاستلام».
+    assert len(fake.notifications.docs) == 1
+    emp_note = fake.notifications.docs[0]
+    assert emp_note["audience"] == "employee"
+    assert emp_note["kind"] == "payroll"
+    assert "2026-09-20" in emp_note["message"]
+    assert "تم الاستلام" in emp_note["message"]
+
+    # Step 2: Employee clicks «تم الاستلام» -> payment completes and settles the cycle.
+    principal = Principal(role="employee", employee_id="emp-1")
+    completed = await me_router.confirm_my_payroll_receipt(approved.id, principal=principal)
+    assert completed.status == "paid"
+    assert completed.paid_at is not None
+    assert completed.received_at is not None
+    assert completed.archived_days == 1
     assert len(fake.attendance.docs) == 0
     assert len(fake.attendance_archive.docs) == 1
 
-    # Manager cycle list reflects the approved payment for that cycle.
+    # Manager cycle list reflects both approval date and receipt completion.
     refreshed_cycles = await payroll_router.list_employee_cycles("emp-1")
     assert [(c.cycle_start, c.status) for c in refreshed_cycles] == [
         ("2026-10-20", "unpaid"),
         ("2026-09-20", "paid"),
     ]
+    assert refreshed_cycles[1].payment_approved_at is not None
+    assert refreshed_cycles[1].received_at is not None
 
-    # Employee receives approval + receipt notification.
-    assert len(fake.notifications.docs) == 1
-    note = fake.notifications.docs[0]
-    assert note["audience"] == "employee"
-    assert note["kind"] == "payroll"
-    assert "2026-09-20" in note["message"]
-    assert "2026-10-19" in note["message"]
-    assert "تم استلام راتب الدفعة" in note["message"]
-    send_push.assert_awaited_once()
+    # Manager receives confirmation notification from employee.
+    assert len(fake.notifications.docs) == 2
+    mgr_note = fake.notifications.docs[1]
+    assert mgr_note["audience"] == "manager"
+    assert mgr_note["kind"] == "payroll"
+    assert "استلام" in mgr_note["message"]
+    assert send_push.await_count == 2
 
-    # Employee portal history returns the paid cycle.
-    principal = Principal(role="employee", employee_id="emp-1")
-    employee_items = await me_router.my_payroll(all=True, principal=principal)
-    assert len(employee_items) == 1
-    assert employee_items[0].status == "paid"
-    assert employee_items[0].paid_at is not None
-
-    # Paying the same cycle twice is rejected.
+    # Confirming receipt twice is rejected.
     with pytest.raises(HTTPException) as duplicate_exc:
-        await payroll_router.pay_employee_cycle(
-            PayrollCyclePay(employee_id="emp-1", cycle_start="2026-09-20")
-        )
+        await me_router.confirm_my_payroll_receipt(approved.id, principal=principal)
     assert duplicate_exc.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_confirm_receipt_rejects_draft_payslip(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://localhost:27017")
+    monkeypatch.setenv("DB_NAME", "payroll_cycle_test")
+
+    from lib.auth import Principal
+    from routers import me as me_router
+
+    fake = _fake_db(
+        employees=[{"id": "emp-1", "name": "موظف", "status": "active"}],
+        payroll=[
+            {
+                "id": "pay-draft",
+                "employee_id": "emp-1",
+                "month": "2026-11",
+                "status": "draft",
+            }
+        ],
+    )
+    monkeypatch.setattr(me_router, "db", fake)
+    principal = Principal(role="employee", employee_id="emp-1")
+
+    with pytest.raises(HTTPException) as exc:
+        await me_router.confirm_my_payroll_receipt("pay-draft", principal=principal)
+    assert exc.value.status_code == 409
 
 
 @pytest.mark.asyncio

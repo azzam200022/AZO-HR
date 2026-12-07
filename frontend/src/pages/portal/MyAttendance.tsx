@@ -101,7 +101,22 @@ export default function MyAttendance() {
     : undefined;
   const todayRecord = records.find((record) => record.date === today) ?? openOvernightRecord;
   const payslip = (payrollQuery.data ?? [])[0];
+  const pendingReceiptPayslips = (allPayrollQuery.data ?? []).filter(
+    (item) => item.status === "pending_receipt",
+  );
   const paidPayslips = (allPayrollQuery.data ?? []).filter((item) => item.status === "paid");
+
+  const confirmReceiptMutation = useMutation({
+    mutationFn: (itemId: string) =>
+      apiPost<PayrollItem>(`/me/payroll/${itemId}/confirm-receipt`, {}),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["me", "payroll"] });
+      void queryClient.invalidateQueries({ queryKey: ["me", "report"] });
+      void queryClient.invalidateQueries({ queryKey: ["me", "attendance"] });
+      toast.success("تم تأكيد استلام الراتب وإتمام الدفع بنجاح");
+    },
+    onError: (error) => toast.error(errorText(error)),
+  });
   const currentReportCycle = profileQuery.data?.attendance;
   const previousReportCycle = previousProfileQuery.data?.attendance;
   const hasPreviousCycle = Boolean(
@@ -509,6 +524,41 @@ export default function MyAttendance() {
           </div>
         }
       >
+        {pendingReceiptPayslips.length > 0 && (
+          <div className="mb-4 space-y-2" data-testid="pending-receipt-payslips">
+            {pendingReceiptPayslips.map((pending) => (
+              <div
+                key={pending.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3.5 py-3"
+                data-testid={`pending-receipt-card-${pending.id}`}
+              >
+                <div className="space-y-0.5">
+                  <p className="text-xs font-bold text-indigo-950">
+                    دفعة راتب بانتظار تأكيد الاستلام
+                  </p>
+                  <p className="text-[11px] text-indigo-800">
+                    الدورة:{" "}
+                    <span dir="ltr" className="font-semibold tabular-nums">
+                      {fmtDate(pending.cycle_start)} ← {fmtDate(pending.cycle_end)}
+                    </span>{" "}
+                    • الصافي:{" "}
+                    <span className="font-bold tabular-nums">{formatIQD(pending.net)}</span>
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => confirmReceiptMutation.mutate(pending.id)}
+                  disabled={confirmReceiptMutation.isPending}
+                  data-testid={`confirm-receipt-btn-${pending.id}`}
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  تم الاستلام
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
         {selectedCycleReportLoading || payrollQuery.isLoading ? (
           <LoadingBlock className="h-24" />
         ) : selectedCycleReportError ? (
@@ -575,18 +625,46 @@ export default function MyAttendance() {
             </div>
             <div className="flex items-center justify-center">
               <StatusBadge
-                tone={payslip.status === "paid" ? "green" : "amber"}
+                tone={
+                  payslip.status === "paid"
+                    ? "green"
+                    : payslip.status === "pending_receipt"
+                      ? "indigo"
+                      : "amber"
+                }
                 label={EMPLOYEE_PAYROLL_STATUS_LABELS[payslip.status]}
                 testid="payslip-status-badge"
               />
             </div>
+            {payslip.status === "pending_receipt" && (
+              <div
+                className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-xl bg-indigo-50 px-3 py-2.5 text-xs text-indigo-900"
+                data-testid="payslip-awaiting-receipt-banner"
+              >
+                <span className="font-semibold">
+                  تم اعتماد الدفع من الإدارة — اضغط «تم الاستلام» لإتمام الدفع.
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => confirmReceiptMutation.mutate(payslip.id)}
+                  disabled={confirmReceiptMutation.isPending}
+                  data-testid="payslip-confirm-receipt-btn"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  تم الاستلام
+                </Button>
+              </div>
+            )}
             {payslip.status === "paid" && (
               <p
                 className="col-span-full rounded-xl bg-emerald-50 px-3 py-2 text-center text-xs font-semibold text-emerald-800"
                 data-testid="payslip-received-banner"
               >
-                تم اعتماد الدفع — تم استلام راتب الدفعة لهذه الدورة
-                {payslip.paid_at ? ` (${fmtDate(payslip.paid_at)})` : ""}
+                تم استلام راتب الدفعة لهذه الدورة
+                {payslip.received_at ?? payslip.paid_at
+                  ? ` (${fmtDate((payslip.received_at ?? payslip.paid_at) as string)})`
+                  : ""}
               </p>
             )}
           </div>

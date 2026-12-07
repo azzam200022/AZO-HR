@@ -107,8 +107,13 @@ export default function NotificationBell({ audience }: Props) {
 
   // A rise in the unread counter raises a local/browser notification when allowed.
   useEffect(() => {
-    if (audience === "employee" && lastUnread.current !== null && unread > lastUnread.current) {
-      void queryClient.invalidateQueries({ queryKey: ["me", "payroll"] });
+    if (lastUnread.current !== null && unread > lastUnread.current) {
+      if (audience === "employee") {
+        void queryClient.invalidateQueries({ queryKey: ["me", "payroll"] });
+      } else {
+        void queryClient.invalidateQueries({ queryKey: ["payroll"] });
+        void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      }
     }
     if (isNativePushPlatform()) {
       // Native Android/iOS notifications arrive through FCM; a second local alert would duplicate them.
