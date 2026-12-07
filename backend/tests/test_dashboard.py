@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 import pytest
 
 
@@ -130,6 +132,7 @@ async def test_dashboard_includes_absence_statistics(monkeypatch):
             "start_date": "2026-11-05",
             "end_date": "2026-11-05",
             "status": "approved",
+            "created_at": datetime(2026, 11, 5, 6, 0, tzinfo=timezone.utc),
         }
     ]
 
