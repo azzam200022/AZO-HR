@@ -50,6 +50,7 @@ async def test_most_disciplined_ranks_by_fewest_absences_then_least_lateness(mon
     monkeypatch.setenv("MONGO_URL", "mongodb://localhost:27017")
     monkeypatch.setenv("DB_NAME", "discipline_test")
 
+    from lib import db as db_mod
     from lib import discipline as discipline_mod
     from lib import payroll_rules as payroll_rules_mod
 
@@ -141,7 +142,7 @@ async def test_most_disciplined_ranks_by_fewest_absences_then_least_lateness(mon
 
     fake = _FakeDB(employees=employees, attendance=attendance)
     monkeypatch.setattr(discipline_mod, "db", fake)
-    monkeypatch.setattr(payroll_rules_mod, "db", fake)
+    monkeypatch.setattr(db_mod, "db", fake)
 
     report = await discipline_mod.build_discipline_report("2026-11")
     assert [(r.employee_id, r.absent_days, r.total_late_minutes, r.rank) for r in report.rows] == [
