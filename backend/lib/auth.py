@@ -310,6 +310,9 @@ async def _principal_from_token(token: str | None) -> Principal | None:
     if not tenant_id or (session.get("tenant_id") and session["tenant_id"] != tenant_id):
         await db.sessions.delete_one({"token": token})
         return None
+    if not await tenant_manager_is_active(tenant_id):
+        await db.sessions.delete_one({"token": token})
+        return None
     if employee.get("trusted_device_id") and (
         session.get("device_id") != employee["trusted_device_id"]
     ):
@@ -322,6 +325,22 @@ async def _principal_from_token(token: str | None) -> Principal | None:
         name=employee.get("name", ""),
         tenant_id=tenant_id,
     )
+
+
+async def tenant_manager_is_active(tenant_id: str) -> bool:
+    """Return whether the workspace manager for `tenant_id` is currently active."""
+    if not tenant_id:
+        return False
+    managers = await db.users.find(
+        {"role": "manager", "tenant_id": tenant_id}
+    ).to_list(20)
+    if not managers and tenant_id == MAIN_TENANT_ID:
+        managers = await db.users.find(
+            {"role": "manager", "is_super_admin": True}
+        ).to_list(5)
+    if not managers:
+        return False
+    return any(manager_account_is_active(account) for account in managers)
 
 
 def manager_account_is_active(account: dict, now: datetime | None = None) -> bool:

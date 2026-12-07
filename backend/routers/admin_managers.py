@@ -36,7 +36,28 @@ def _account_status(account: dict, now: datetime | None = None) -> str:
     return "active"
 
 
-def _to_view(account: dict) -> ManagerAccountView:
+async def _employee_counts_by_tenant(tenant_ids: list[str]) -> dict[str, int]:
+    employees_col = getattr(raw_db, "employees", None)
+    if employees_col is None or not tenant_ids:
+        return {}
+    if hasattr(employees_col, "aggregate"):
+        rows = await employees_col.aggregate(
+            [
+                {"$match": {"tenant_id": {"$in": tenant_ids}}},
+                {"$group": {"_id": "$tenant_id", "count": {"$sum": 1}}},
+            ]
+        ).to_list(len(tenant_ids))
+        return {str(row["_id"]): int(row["count"]) for row in rows if row.get("_id")}
+    docs = await employees_col.find({"tenant_id": {"$in": tenant_ids}}).to_list(10000)
+    counts: dict[str, int] = {}
+    for doc in docs:
+        tid = doc.get("tenant_id")
+        if tid:
+            counts[tid] = counts.get(tid, 0) + 1
+    return counts
+
+
+def _to_view(account: dict, employee_count: int = 0) -> ManagerAccountView:
     return ManagerAccountView(
         id=account["id"],
         email=account.get("email", ""),
@@ -47,6 +68,7 @@ def _to_view(account: dict) -> ManagerAccountView:
         status=_account_status(account),
         valid_from=account.get("valid_from"),
         valid_until=account.get("valid_until"),
+        employee_count=employee_count,
         created_at=account.get("created_at") or datetime.now(timezone.utc),
     )
 
@@ -56,7 +78,12 @@ async def list_managers():
     accounts = await db.users.find(
         {"role": "manager", "is_super_admin": {"$ne": True}}
     ).sort("created_at", -1).to_list(1000)
-    return [_to_view(account) for account in accounts]
+    tenant_ids = [account.get("tenant_id") or account["id"] for account in accounts]
+    counts = await _employee_counts_by_tenant(tenant_ids)
+    return [
+        _to_view(account, counts.get(account.get("tenant_id") or account["id"], 0))
+        for account in accounts
+    ]
 
 
 @router.post("", response_model=ManagerAccountView, status_code=201)
@@ -133,8 +160,14 @@ async def update_manager(manager_id: str, payload: ManagerAccountUpdate):
             raise HTTPException(status_code=409, detail="هذا البريد مستخدم لحساب آخر")
 
     # Credential or activation changes take effect immediately; profile edits do not log
-    # the manager out unnecessarily.
-    if revoke_sessions:
+    # the manager out unnecessarily. Disabling or expiring a manager also signs out all
+    # employees in their workspace until the manager is activated again.
+    tenant_id = account.get("tenant_id") or manager_id
+    if not manager_account_is_active(candidate):
+        await raw_db.sessions.delete_many({"tenant_id": tenant_id})
+        await raw_db.sessions.delete_many({"user_id": manager_id})
+    elif revoke_sessions:
         await raw_db.sessions.delete_many({"user_id": manager_id})
     fresh = await db.users.find_one({"id": manager_id})
-    return _to_view(fresh)
+    counts = await _employee_counts_by_tenant([tenant_id])
+    return _to_view(fresh, counts.get(tenant_id, 0))

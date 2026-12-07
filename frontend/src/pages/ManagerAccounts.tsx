@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { CalendarClock, CirclePause, CirclePlay, Pencil, Plus, ShieldCheck, Users } from "lucide-react";
 import { apiGet, apiPatch, apiPost } from "@/lib/api";
-import { errorText } from "@/lib/format";
+import { errorText, formatNumber } from "@/lib/format";
 import type { ManagerAccount } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -116,13 +116,17 @@ export default function ManagerAccounts() {
     onSuccess: (manager) => {
       invalidate();
       setConfirming(null);
-      toast.success(manager.is_active ? "تم تفعيل الحساب" : "تم إيقاف الحساب وإنهاء جلساته");
+      toast.success(manager.is_active ? "تم تفعيل الحساب والسماح بدخول موظفيه" : "تم إيقاف الحساب ومنع دخول المدير وموظفيه");
     },
     onError: (error) => toast.error(errorText(error)),
   });
 
   const activeCount = useMemo(
     () => managers.filter((manager) => manager.status === "active").length,
+    [managers],
+  );
+  const totalEmployees = useMemo(
+    () => managers.reduce((sum, manager) => sum + (manager.employee_count ?? 0), 0),
     [managers],
   );
 
@@ -199,16 +203,25 @@ export default function ManagerAccounts() {
             </div>
           </div>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 text-sm leading-6 text-slate-600 shadow-xs">
-          لكل مدير مساحة منفصلة للموظفين والحضور والرواتب والإجازات والمواقع والرسائل.
-          لا يغيّر إيقاف الحساب بياناته.
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
+              <Users className="h-5 w-5" />
+            </span>
+            <div>
+              <p className="text-xs text-slate-500">إجمالي الموظفين التابعين</p>
+              <p className="text-xl font-bold tabular-nums text-slate-900" data-testid="managers-total-employees">
+                {formatNumber(totalEmployees)}
+              </p>
+            </div>
+          </div>
         </div>
       </div>
 
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
         <div className="border-b border-slate-100 px-4 py-3">
           <h2 className="font-bold text-slate-900">المدراء الفرعيون</h2>
-          <p className="mt-1 text-xs text-slate-500">المدير الرئيسي لا يظهر هنا ولا يمكن إيقافه من هذه الصفحة.</p>
+          <p className="mt-1 text-xs text-slate-500">المدير الرئيسي لا يظهر هنا ولا يمكن إيقافه. إيقاف أي مدير يمنع دخوله ودخول موظفيه مؤقتاً مع حفظ البيانات.</p>
         </div>
         {isLoading ? (
           <div className="h-40 animate-pulse bg-slate-50" />
@@ -239,7 +252,14 @@ export default function ManagerAccounts() {
                       {STATUS_LABEL[manager.status]}
                     </span>
                     <span className="text-xs text-slate-500">
-                      {manager.is_active ? "مسموح بالدخول" : "الدخول موقوف"}
+                      {manager.is_active ? "مسموح بالدخول" : "الدخول موقوف (مع موظفيه)"}
+                    </span>
+                    <span
+                      className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-700"
+                      data-testid={`manager-employee-count-${manager.id}`}
+                    >
+                      <Users className="h-3.5 w-3.5" />
+                      {formatNumber(manager.employee_count ?? 0)} موظف
                     </span>
                   </div>
                   <p className="mt-1 text-sm text-slate-600" dir="ltr">{manager.email}</p>
@@ -340,8 +360,10 @@ export default function ManagerAccounts() {
             <DialogTitle>{confirming?.is_active ? "تأكيد إيقاف المدير" : "تأكيد تفعيل المدير"}</DialogTitle>
             <DialogDescription>
               {confirming?.is_active
-                ? `سيُمنع ${confirming.name} من الدخول فوراً، وستُنهى جلساته النشطة. تبقى بيانات مساحة عمله محفوظة.`
-                : `سيُسمح لـ ${confirming?.name} بالدخول إذا كان تاريخ التفعيل سارياً. هل تريد المتابعة؟`}
+                ? `سيُمنع ${confirming.name} وجميع الموظفين المرتبطين بحسابه (${formatNumber(
+                    confirming.employee_count ?? 0,
+                  )} موظف) من الدخول فوراً، وستُنهى جلساتهم النشطة حتى إعادة التفعيل.`
+                : `سيُسمح لـ ${confirming?.name} وموظفيه بالدخول إذا كان تاريخ التفعيل سارياً. هل تريد المتابعة؟`}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

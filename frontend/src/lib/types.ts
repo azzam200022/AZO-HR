@@ -84,6 +84,7 @@ export interface ManagerAccount {
   status: "active" | "scheduled" | "expired" | "disabled";
   valid_from: string | null;
   valid_until: string | null;
+  employee_count: number;
   created_at: string;
 }
 

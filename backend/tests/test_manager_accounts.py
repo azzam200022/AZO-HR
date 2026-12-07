@@ -28,6 +28,8 @@ class MemoryCollection:
             if isinstance(value, dict):
                 if "$ne" in value and actual == value["$ne"]:
                     return False
+                if "$in" in value and actual not in value["$in"]:
+                    return False
             elif actual != value:
                 return False
         return True
@@ -52,6 +54,16 @@ class MemoryCollection:
     async def insert_one(self, document):
         self.documents.append(dict(document))
 
+    async def replace_one(self, query, replacement, upsert=False):
+        for idx, document in enumerate(self.documents):
+            if self.matches(document, query):
+                self.documents[idx] = dict(replacement)
+                return SimpleNamespace(matched_count=1, modified_count=1)
+        if upsert:
+            self.documents.append(dict(replacement))
+            return SimpleNamespace(matched_count=0, modified_count=1)
+        return SimpleNamespace(matched_count=0, modified_count=0)
+
     async def update_one(self, query, update, **kwargs):
         for document in self.documents:
             if not self.matches(document, query):
@@ -75,13 +87,16 @@ class MemoryCollection:
         return SimpleNamespace(deleted_count=before - len(self.documents))
 
 
-def load_admin_router(monkeypatch, users, sessions):
+def load_admin_router(monkeypatch, users, sessions, employees=None):
     monkeypatch.setenv("MONGO_URL", "mongodb://localhost:27017")
     monkeypatch.setenv("DB_NAME", "manager_accounts_test")
     module = importlib.import_module("routers.admin_managers")
     database = SimpleNamespace(users=users)
+    raw_ns = SimpleNamespace(sessions=sessions)
+    if employees is not None:
+        raw_ns.employees = employees
     monkeypatch.setattr(module, "db", database)
-    monkeypatch.setattr(module, "raw_db", SimpleNamespace(sessions=sessions))
+    monkeypatch.setattr(module, "raw_db", raw_ns)
     monkeypatch.setattr(module, "hash_password", lambda value: f"hashed:{value}")
     return module
 
@@ -259,3 +274,165 @@ async def test_expired_manager_session_is_rejected_and_deleted(monkeypatch):
 
     assert principal is None
     assert sessions.documents == []
+
+
+@pytest.mark.asyncio
+async def test_manager_list_includes_employee_count_per_manager(monkeypatch):
+    users = MemoryCollection(
+        [
+            {"id": "root", "email": "root@example.com", "role": "manager", "is_super_admin": True},
+            {
+                "id": "mgr-1",
+                "tenant_id": "mgr-1",
+                "email": "m1@example.com",
+                "name": "مدير 1",
+                "role": "manager",
+                "is_active": True,
+                "created_at": datetime.now(timezone.utc),
+            },
+            {
+                "id": "mgr-2",
+                "tenant_id": "mgr-2",
+                "email": "m2@example.com",
+                "name": "مدير 2",
+                "role": "manager",
+                "is_active": True,
+                "created_at": datetime.now(timezone.utc),
+            },
+        ]
+    )
+    employees = MemoryCollection(
+        [
+            {"id": "e1", "tenant_id": "mgr-1"},
+            {"id": "e2", "tenant_id": "mgr-1"},
+            {"id": "e3", "tenant_id": "mgr-2"},
+            {"id": "e4", "tenant_id": "main-workspace"},
+        ]
+    )
+    router = load_admin_router(monkeypatch, users, MemoryCollection(), employees=employees)
+    result = await router.list_managers()
+    counts = {item.id: item.employee_count for item in result}
+    assert counts == {"mgr-1": 2, "mgr-2": 1}
+
+
+@pytest.mark.asyncio
+async def test_disabling_manager_revokes_and_blocks_their_employees_until_reactivated(monkeypatch):
+    from fastapi import Response
+    from starlette.requests import Request
+    from models.auth import EmployeeLogin
+
+    now = datetime.now(timezone.utc)
+    users = MemoryCollection(
+        [
+            {
+                "id": "mgr-1",
+                "tenant_id": "mgr-1",
+                "email": "m1@example.com",
+                "name": "مدير الفرع",
+                "role": "manager",
+                "is_active": True,
+                "is_super_admin": False,
+                "created_at": now,
+            }
+        ]
+    )
+    employees = MemoryCollection(
+        [
+            {
+                "id": "emp-1",
+                "tenant_id": "mgr-1",
+                "name": "موظف 1",
+                "access_code": "MW-1111",
+                "status": "active",
+                "can_login": True,
+                "trusted_device_id": "11111111-1111-4111-8111-111111111111",
+            },
+            {
+                "id": "emp-other",
+                "tenant_id": "mgr-2",
+                "name": "موظف آخر",
+                "access_code": "MW-2222",
+                "status": "active",
+                "can_login": True,
+            },
+        ]
+    )
+    sessions = MemoryCollection(
+        [
+            {
+                "token": "mgr-session",
+                "role": "manager",
+                "user_id": "mgr-1",
+                "tenant_id": "mgr-1",
+                "expires_at": now + timedelta(days=1),
+            },
+            {
+                "token": "emp-session",
+                "role": "employee",
+                "employee_id": "emp-1",
+                "tenant_id": "mgr-1",
+                "device_id": "11111111-1111-4111-8111-111111111111",
+                "expires_at": now + timedelta(days=1),
+            },
+            {
+                "token": "other-emp-session",
+                "role": "employee",
+                "employee_id": "emp-other",
+                "tenant_id": "mgr-2",
+                "expires_at": now + timedelta(days=1),
+            },
+        ]
+    )
+
+    admin_router = load_admin_router(monkeypatch, users, sessions, employees=employees)
+    auth_router = importlib.import_module("routers.auth")
+    fake_db = SimpleNamespace(
+        sessions=sessions,
+        users=users,
+        employees=employees,
+        push_tokens=MemoryCollection(),
+        web_push_subscriptions=MemoryCollection(),
+    )
+    monkeypatch.setattr(auth, "db", fake_db)
+    monkeypatch.setattr(auth_router, "db", fake_db)
+    monkeypatch.setattr(auth_router, "cancel_pending_account_deletion", lambda _emp: _resolved(False))
+
+    # Active manager allows employee session.
+    assert (await auth._principal_from_token("emp-session")).employee_id == "emp-1"
+
+    # Disable manager: revokes both manager and employee sessions in mgr-1 tenant.
+    updated = await admin_router.update_manager("mgr-1", ManagerAccountUpdate(is_active=False))
+    assert updated.is_active is False
+    assert updated.employee_count == 1
+    assert [doc["token"] for doc in sessions.documents] == ["other-emp-session"]
+
+    # Re-check employee login is blocked with 403 while manager is disabled.
+    req = Request({"type": "http", "headers": []})
+    payload = EmployeeLogin(
+        access_code="MW-1111",
+        device_id="11111111-1111-4111-8111-111111111111",
+    )
+    with pytest.raises(HTTPException) as login_exc:
+        await auth_router.employee_login(payload, Response(), req)
+    assert login_exc.value.status_code == 403
+
+    # Even if a session existed, _principal_from_token rejects and deletes it.
+    sessions.documents.append(
+        {
+            "token": "stale-emp-session",
+            "role": "employee",
+            "employee_id": "emp-1",
+            "tenant_id": "mgr-1",
+            "device_id": "11111111-1111-4111-8111-111111111111",
+            "expires_at": now + timedelta(days=1),
+        }
+    )
+    assert await auth._principal_from_token("stale-emp-session") is None
+    assert all(doc["token"] != "stale-emp-session" for doc in sessions.documents)
+
+    # Re-enable manager: employee can log in again immediately.
+    reactivated = await admin_router.update_manager("mgr-1", ManagerAccountUpdate(is_active=True))
+    assert reactivated.is_active is True
+    session_info = await auth_router.employee_login(payload, Response(), req)
+    assert session_info.authenticated is True
+    assert session_info.employee_id == "emp-1"
