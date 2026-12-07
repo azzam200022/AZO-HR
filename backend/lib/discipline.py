@@ -44,7 +44,7 @@ async def build_discipline_report(month: str) -> DisciplineReport:
         ]
         late_days = sum(1 for m in per_day_late if m > 0)
         total_late = sum(per_day_late)
-        absent_days, _absent_deduction = await absence_summary(
+        absent_days, absent_deduction = await absence_summary(
             emp,
             reference,
             attendance_docs=all_docs,
@@ -75,6 +75,7 @@ async def build_discipline_report(month: str) -> DisciplineReport:
                 total_late_minutes=total_late_minutes,
                 avg_late_minutes=round(total_late / days) if days else 0,
                 deduction=deduction,
+                absence_deduction=absent_deduction,
                 score=_score(days, absent_days, late_days, total_late_minutes),
                 rank=0,
             )
@@ -102,4 +103,5 @@ async def build_discipline_report(month: str) -> DisciplineReport:
         total_absent_days=sum(r.absent_days for r in rows),
         total_late_minutes=sum(r.total_late_minutes for r in rows),
         total_deduction=round(sum(r.deduction for r in rows), 2),
+        total_absence_deduction=round(sum(r.absence_deduction for r in rows), 2),
     )

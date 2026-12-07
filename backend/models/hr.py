@@ -638,6 +638,7 @@ class DisciplineRow(BaseModel):
     total_late_minutes: int = 0
     avg_late_minutes: int = 0
     deduction: float = 0
+    absence_deduction: float = 0
     score: int = 0  # 0-100 punctuality score
     rank: int = 0
 
@@ -649,6 +650,7 @@ class DisciplineReport(BaseModel):
     total_absent_days: int = 0
     total_late_minutes: int = 0
     total_deduction: float = 0
+    total_absence_deduction: float = 0
 
 
 class WorkLocation(BaseModel):
@@ -751,13 +753,26 @@ class LeaveWithEmployee(LeaveRequest):
     employee_name: str = ""
 
 
+class AbsentEmployeeSummary(BaseModel):
+    employee_id: str
+    name: str
+    job_title: str = ""
+    absent_days: int = 0
+    absence_deduction: float = 0
+
+
 class DashboardStats(BaseModel):
     total_employees: int
     active_employees: int
     present_today: int
+    absent_today: int = 0
+    absent_days_month: int = 0
+    absent_employees_month: int = 0
+    absence_deduction_month: float = 0
     pending_leaves: int
     payroll_month: str
     payroll_total: float
     attendance_trend: list[TrendPoint]
     leave_breakdown: dict[str, int]
     recent_leaves: list[LeaveWithEmployee]
+    top_absent_employees: list[AbsentEmployeeSummary] = []

@@ -1,9 +1,17 @@
 from fastapi import APIRouter, Depends
 
+from lib.attendance_calendar import daily_attendance_records
 from lib.auth import require_manager
 from lib.dates import aware, current_month, now_time, now_utc, past_days, today_iso
 from lib.db import db
-from models.hr import DashboardStats, LeaveWithEmployee, TodayResponse, TrendPoint
+from lib.discipline import build_discipline_report
+from models.hr import (
+    AbsentEmployeeSummary,
+    DashboardStats,
+    LeaveWithEmployee,
+    TodayResponse,
+    TrendPoint,
+)
 
 router = APIRouter(tags=["dashboard"])
 
@@ -11,12 +19,57 @@ router = APIRouter(tags=["dashboard"])
 @router.get("/dashboard", response_model=DashboardStats, dependencies=[Depends(require_manager)])
 async def dashboard():
     today = today_iso()
+    now = now_time()
     month = current_month()
 
     total_employees = await db.employees.count_documents({})
     active_employees = await db.employees.count_documents({"status": "active"})
     present_today = await db.attendance.count_documents({"date": today})
     pending_leaves = await db.leaves.count_documents({"status": "pending"})
+
+    active_employee_docs = await db.employees.find({"status": "active"}).to_list(1000)
+    today_attendance_docs = await db.attendance.find({"date": today}).to_list(1000)
+    today_leave_docs = await db.leaves.find(
+        {
+            "status": "approved",
+            "start_date": {"$lte": today},
+            "end_date": {"$gte": today},
+        }
+    ).to_list(1000)
+
+    att_by_emp: dict[str, list[dict]] = {}
+    for doc in today_attendance_docs:
+        att_by_emp.setdefault(doc.get("employee_id", ""), []).append(doc)
+    leaves_by_emp: dict[str, list[dict]] = {}
+    for doc in today_leave_docs:
+        leaves_by_emp.setdefault(doc.get("employee_id", ""), []).append(doc)
+
+    absent_today = 0
+    for emp in active_employee_docs:
+        records = daily_attendance_records(
+            emp,
+            today,
+            today,
+            att_by_emp.get(emp["id"], []),
+            leaves_by_emp.get(emp["id"], []),
+            today=today,
+            now=now,
+        )
+        absent_today += sum(1 for record in records if record.status == "absent")
+
+    discipline_report = await build_discipline_report(month)
+    absent_rows = [row for row in discipline_report.rows if row.absent_days > 0]
+    absent_rows.sort(key=lambda row: (-row.absent_days, -row.absence_deduction, row.name))
+    top_absent_employees = [
+        AbsentEmployeeSummary(
+            employee_id=row.employee_id,
+            name=row.name,
+            job_title=row.job_title,
+            absent_days=row.absent_days,
+            absence_deduction=row.absence_deduction,
+        )
+        for row in absent_rows[:5]
+    ]
 
     items = await db.payroll.find({"month": month}).to_list(1000)
     payroll_total = sum(i.get("net", 0) for i in items)
@@ -47,12 +100,17 @@ async def dashboard():
         total_employees=total_employees,
         active_employees=active_employees,
         present_today=present_today,
+        absent_today=absent_today,
+        absent_days_month=discipline_report.total_absent_days,
+        absent_employees_month=len(absent_rows),
+        absence_deduction_month=discipline_report.total_absence_deduction,
         pending_leaves=pending_leaves,
         payroll_month=month,
         payroll_total=payroll_total,
         attendance_trend=trend,
         leave_breakdown=breakdown,
         recent_leaves=recent,
+        top_absent_employees=top_absent_employees,
     )
 
 

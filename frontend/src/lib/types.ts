@@ -373,6 +373,7 @@ export interface DisciplineRow {
   total_late_minutes: number;
   avg_late_minutes: number;
   deduction: number;
+  absence_deduction: number;
   score: number;
   rank: number;
 }
@@ -384,6 +385,7 @@ export interface DisciplineReport {
   total_absent_days?: number;
   total_late_minutes: number;
   total_deduction: number;
+  total_absence_deduction?: number;
 }
 
 export interface TrendPoint {
@@ -391,16 +393,29 @@ export interface TrendPoint {
   present: number;
 }
 
+export interface AbsentEmployeeSummary {
+  employee_id: string;
+  name: string;
+  job_title: string;
+  absent_days: number;
+  absence_deduction: number;
+}
+
 export interface DashboardStats {
   total_employees: number;
   active_employees: number;
   present_today: number;
+  absent_today: number;
+  absent_days_month: number;
+  absent_employees_month: number;
+  absence_deduction_month: number;
   pending_leaves: number;
   payroll_month: string;
   payroll_total: number;
   attendance_trend: TrendPoint[];
   leave_breakdown: Record<LeaveStatus, number>;
   recent_leaves: LeaveWithEmployee[];
+  top_absent_employees: AbsentEmployeeSummary[];
 }
 
 export interface GenerateResult {

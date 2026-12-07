@@ -13,7 +13,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { CalendarDays, UserCheck, Users, Wallet } from "lucide-react";
+import { CalendarDays, UserCheck, UserX, Users, Wallet } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { fmtDate, formatNumber, formatIQD } from "@/lib/format";
 import {
@@ -80,7 +80,7 @@ export default function Dashboard() {
         testid="dashboard-title"
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 md:gap-6">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 md:gap-5">
         <KpiCard
           testid="kpi-employees"
           label="إجمالي الموظفين"
@@ -93,6 +93,17 @@ export default function Dashboard() {
           label="الحضور اليوم"
           value={stats ? formatNumber(stats.present_today) : "—"}
           icon={<UserCheck className="h-5 w-5" />}
+        />
+        <KpiCard
+          testid="kpi-absences"
+          label="إحصاء الغيابات"
+          value={stats ? `${formatNumber(stats.absent_days_month)} يوم` : "—"}
+          hint={
+            stats
+              ? `اليوم: ${formatNumber(stats.absent_today)} • ${formatNumber(stats.absent_employees_month)} موظف`
+              : undefined
+          }
+          icon={<UserX className="h-5 w-5" />}
         />
         <KpiCard
           testid="kpi-pending-leaves"
@@ -125,6 +136,105 @@ export default function Dashboard() {
                     <Bar dataKey="present" name="الحاضرون" fill="#0D9488" radius={[6, 6, 0, 0]} maxBarSize={36} />
                   </BarChart>
                 </ResponsiveContainer>
+              </div>
+            )}
+          </CardSection>
+
+          <CardSection
+            title="إحصاء الغيابات"
+            testid="absences-stats-card"
+            action={
+              <Link
+                to="/discipline"
+                className="text-xs font-semibold text-teal-600 hover:text-teal-700"
+                data-testid="absences-discipline-link"
+              >
+                تفاصيل الانضباط
+              </Link>
+            }
+          >
+            {statsQuery.isLoading ? (
+              <LoadingBlock className="h-32" />
+            ) : (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                    <p className="text-[11px] text-slate-500">غياب اليوم</p>
+                    <p
+                      className="mt-1 text-base font-bold tabular-nums text-rose-700"
+                      data-testid="dashboard-absent-today"
+                    >
+                      {formatNumber(stats?.absent_today ?? 0)} موظف
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                    <p className="text-[11px] text-slate-500">أيام الغياب (الشهر)</p>
+                    <p
+                      className="mt-1 text-base font-bold tabular-nums text-slate-900"
+                      data-testid="dashboard-absent-days-month"
+                    >
+                      {formatNumber(stats?.absent_days_month ?? 0)} يوم
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                    <p className="text-[11px] text-slate-500">موظفون لديهم غياب</p>
+                    <p
+                      className="mt-1 text-base font-bold tabular-nums text-amber-700"
+                      data-testid="dashboard-absent-employees-month"
+                    >
+                      {formatNumber(stats?.absent_employees_month ?? 0)} موظف
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3">
+                    <p className="text-[11px] text-rose-700">إجمالي خصم الغياب</p>
+                    <p
+                      className="mt-1 text-base font-bold tabular-nums text-rose-800"
+                      data-testid="dashboard-absence-deduction-month"
+                    >
+                      {formatIQD(stats?.absence_deduction_month ?? 0)}
+                    </p>
+                  </div>
+                </div>
+
+                {(stats?.top_absent_employees ?? []).length > 0 ? (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-slate-500">
+                      أكثر الموظفين غياباً في الدورة الحالية
+                    </p>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {(stats?.top_absent_employees ?? []).map((emp) => (
+                        <div
+                          key={emp.employee_id}
+                          data-testid={`dashboard-absent-emp-${emp.employee_id}`}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/60 px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-slate-900">
+                              {emp.name}
+                            </p>
+                            <p className="truncate text-[11px] text-slate-500">
+                              {emp.job_title || "—"}
+                            </p>
+                          </div>
+                          <div className="shrink-0 text-end tabular-nums">
+                            <p className="text-xs font-bold text-rose-700">
+                              {formatNumber(emp.absent_days)} يوم غياب
+                            </p>
+                            {emp.absence_deduction > 0 && (
+                              <p className="text-[11px] text-slate-500">
+                                خصم: {formatIQD(emp.absence_deduction)}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-xs font-medium text-emerald-800">
+                    لا توجد غيابات مسجلة في الدورة الحالية.
+                  </p>
+                )}
               </div>
             )}
           </CardSection>
