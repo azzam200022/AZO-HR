@@ -228,7 +228,33 @@ export interface PayrollItem {
   archived_days: number; // attendance days archived when paid
   net: number;
   status: PayrollStatus;
+  paid_at?: string | null;
   created_at: string;
+}
+
+export type EmployeePayrollCycleStatus = "unpaid" | "draft" | "paid";
+
+export interface EmployeePayrollCycle {
+  employee_id: string;
+  cycle_start: string;
+  cycle_end: string;
+  label: string;
+  is_current: boolean;
+  status: EmployeePayrollCycleStatus;
+  payroll_id: string | null;
+  base_salary: number;
+  allowances: number;
+  deductions: number;
+  late_minutes: number;
+  away_minutes: number;
+  late_deduction: number;
+  absence_days: number;
+  absence_deduction: number;
+  bonus_total: number;
+  adjustment_deductions: number;
+  archived_days: number;
+  net: number;
+  paid_at?: string | null;
 }
 
 export interface Adjustment {
@@ -402,7 +428,12 @@ export const LEAVE_STATUS_LABELS: Record<LeaveStatus, string> = {
 
 export const PAYROLL_STATUS_LABELS: Record<PayrollStatus, string> = {
   draft: "مسوّدة",
-  paid: "مدفوع",
+  paid: "تم اعتماد الدفع",
+};
+
+export const EMPLOYEE_PAYROLL_STATUS_LABELS: Record<PayrollStatus, string> = {
+  draft: "قيد المراجعة",
+  paid: "تم استلام راتب الدفعة",
 };
 
 export const EMPLOYEE_STATUS_LABELS: Record<EmployeeStatus, string> = {

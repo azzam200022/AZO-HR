@@ -52,6 +52,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "payroll": [
         IndexModel([("id", ASCENDING)], name="id", unique=True),
         IndexModel([("month", ASCENDING), ("employee_id", ASCENDING)], name="month_employee"),
+        IndexModel([("employee_id", ASCENDING), ("cycle_start", ASCENDING)], name="employee_cycle_start"),
     ],
     "locations": [IndexModel([("id", ASCENDING)], name="id", unique=True)],
     "employee_products": [

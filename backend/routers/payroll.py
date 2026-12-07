@@ -1,18 +1,27 @@
 from fastapi import APIRouter, Depends, HTTPException
 
 from lib.auth import require_manager
-from lib.cycle import cycle_label, pay_cycle
-from lib.dates import aware, current_month, today_iso
+from lib.cycle import cycle_label, employee_pay_cycles, pay_cycle
+from lib.dates import aware, current_month, now_utc, today_iso
 from lib.db import db
 from lib.notify import notify_employee_event
 from lib.payroll_rules import cycle_figures, net_of, settle_cycle
-from models.hr import GenerateResult, PayrollGenerate, PayrollItem, PayrollUpdate
+from models.hr import (
+    EmployeePayrollCycle,
+    GenerateResult,
+    PayrollCyclePay,
+    PayrollGenerate,
+    PayrollItem,
+    PayrollUpdate,
+)
 
 router = APIRouter(prefix="/payroll", tags=["payroll"], dependencies=[Depends(require_manager)])
 
 
 def _to_model(doc: dict) -> PayrollItem:
     doc["created_at"] = aware(doc.get("created_at"))
+    if doc.get("paid_at") is not None:
+        doc["paid_at"] = aware(doc.get("paid_at"))
     return PayrollItem(**doc)
 
 
@@ -22,10 +31,23 @@ def _reference_date(month: str) -> str:
     return today if today.startswith(month) else f"{month}-15"
 
 
+async def _notify_payroll_paid(employee: dict, fresh: dict) -> None:
+    cycle_start = fresh.get("cycle_start") or fresh.get("month", "")
+    cycle_end = fresh.get("cycle_end") or cycle_start
+    await notify_employee_event(
+        kind="payroll",
+        employee=employee,
+        date=cycle_end or today_iso(),
+        message=(
+            f"تمت الموافقة واعتماد دفع راتبك للدورة {cycle_start} إلى {cycle_end} "
+            f"بصافي {fresh.get('net', 0):,.0f} د.ع. — تم استلام راتب الدفعة."
+        ),
+    )
+
+
 @router.get("", response_model=list[PayrollItem])
 async def list_payroll(month: str | None = None, employee_id: str | None = None):
     """Payslips covering the cycle each employee is in during `month`.
-
     Items are keyed by their own cycle label, so filtering by the calendar month directly
     would hide exactly the payslip the manager is looking at.
     """
@@ -33,7 +55,6 @@ async def list_payroll(month: str | None = None, employee_id: str | None = None)
     reference = _reference_date(month)
     emp_query: dict = {"id": employee_id} if employee_id else {}
     employees = await db.employees.find(emp_query).to_list(1000)
-
     docs: list[dict] = []
     for emp in employees:
         start, _end = pay_cycle(emp, reference)
@@ -46,10 +67,171 @@ async def list_payroll(month: str | None = None, employee_id: str | None = None)
     return [_to_model(d) for d in docs]
 
 
+@router.get("/cycles/{employee_id}", response_model=list[EmployeePayrollCycle])
+async def list_employee_cycles(employee_id: str, limit: int = 12):
+    """List an employee's pay cycles (newest first) with live or settled figures and payment status."""
+    emp = await db.employees.find_one({"id": employee_id})
+    if not emp:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    today = today_iso()
+    current_start, _ = pay_cycle(emp, today)
+    cycle_pairs = employee_pay_cycles(emp, today, limit=max(1, min(limit, 36)))
+    stored_docs = await db.payroll.find({"employee_id": employee_id}).to_list(200)
+    by_start: dict[str, dict] = {
+        doc["cycle_start"]: doc for doc in stored_docs if doc.get("cycle_start")
+    }
+    seen_starts = {start for start, _ in cycle_pairs}
+    for start, doc in by_start.items():
+        if start not in seen_starts:
+            end = doc.get("cycle_end") or pay_cycle(emp, start)[1]
+            cycle_pairs.append((start, end))
+            seen_starts.add(start)
+    cycle_pairs.sort(key=lambda pair: pair[0], reverse=True)
+
+    result: list[EmployeePayrollCycle] = []
+    for start, end in cycle_pairs:
+        doc = by_start.get(start)
+        if doc and doc.get("status") == "paid":
+            result.append(
+                EmployeePayrollCycle(
+                    employee_id=emp["id"],
+                    cycle_start=start,
+                    cycle_end=doc.get("cycle_end") or end,
+                    label=doc.get("month") or cycle_label(start),
+                    is_current=(start == current_start),
+                    status="paid",
+                    payroll_id=doc["id"],
+                    base_salary=float(doc.get("base_salary", 0)),
+                    allowances=float(doc.get("allowances", 0)),
+                    deductions=float(doc.get("deductions", 0)),
+                    late_minutes=int(doc.get("late_minutes", 0)),
+                    away_minutes=int(doc.get("away_minutes", 0)),
+                    late_deduction=float(doc.get("late_deduction", 0)),
+                    absence_days=int(doc.get("absence_days", 0)),
+                    absence_deduction=float(doc.get("absence_deduction", 0)),
+                    bonus_total=float(doc.get("bonus_total", 0)),
+                    adjustment_deductions=float(doc.get("adjustment_deductions", 0)),
+                    archived_days=int(doc.get("archived_days", 0)),
+                    net=float(doc.get("net", 0)),
+                    paid_at=aware(doc.get("paid_at")) if doc.get("paid_at") else None,
+                )
+            )
+            continue
+
+        figures = await cycle_figures(emp, start)
+        if doc:
+            merged = {**doc, **figures}
+            result.append(
+                EmployeePayrollCycle(
+                    employee_id=emp["id"],
+                    cycle_start=start,
+                    cycle_end=figures["cycle_end"],
+                    label=doc.get("month") or cycle_label(start),
+                    is_current=(start == current_start),
+                    status="draft",
+                    payroll_id=doc["id"],
+                    base_salary=float(merged.get("base_salary", 0)),
+                    allowances=float(merged.get("allowances", 0)),
+                    deductions=float(merged.get("deductions", 0)),
+                    late_minutes=int(figures["late_minutes"]),
+                    away_minutes=int(figures["away_minutes"]),
+                    late_deduction=float(figures["late_deduction"]),
+                    absence_days=int(figures["absence_days"]),
+                    absence_deduction=float(figures["absence_deduction"]),
+                    bonus_total=float(figures["bonus_total"]),
+                    adjustment_deductions=float(figures["adjustment_deductions"]),
+                    archived_days=int(doc.get("archived_days", 0)),
+                    net=net_of(merged),
+                    paid_at=None,
+                )
+            )
+        else:
+            preview = {
+                "base_salary": float(emp.get("base_salary", 0)),
+                "allowances": float(emp.get("allowances", 0)),
+                "deductions": 0.0,
+                **figures,
+            }
+            result.append(
+                EmployeePayrollCycle(
+                    employee_id=emp["id"],
+                    cycle_start=start,
+                    cycle_end=figures["cycle_end"],
+                    label=cycle_label(start),
+                    is_current=(start == current_start),
+                    status="unpaid",
+                    payroll_id=None,
+                    base_salary=preview["base_salary"],
+                    allowances=preview["allowances"],
+                    deductions=0.0,
+                    late_minutes=int(figures["late_minutes"]),
+                    away_minutes=int(figures["away_minutes"]),
+                    late_deduction=float(figures["late_deduction"]),
+                    absence_days=int(figures["absence_days"]),
+                    absence_deduction=float(figures["absence_deduction"]),
+                    bonus_total=float(figures["bonus_total"]),
+                    adjustment_deductions=float(figures["adjustment_deductions"]),
+                    archived_days=0,
+                    net=net_of(preview),
+                    paid_at=None,
+                )
+            )
+    return result
+
+
+@router.post("/pay-cycle", response_model=PayrollItem)
+async def pay_employee_cycle(payload: PayrollCyclePay):
+    """Approve and settle salary payment for one specific employee cycle."""
+    emp = await db.employees.find_one({"id": payload.employee_id})
+    if not emp:
+        raise HTTPException(status_code=404, detail="الموظف غير موجود")
+    start, _end = pay_cycle(emp, payload.cycle_start)
+    if start != payload.cycle_start:
+        raise HTTPException(status_code=400, detail="تاريخ بداية الدورة غير مطابق لدورة الموظف")
+
+    current = await db.payroll.find_one(
+        {"employee_id": emp["id"], "cycle_start": start}
+    )
+    if current and current.get("status") == "paid":
+        raise HTTPException(status_code=409, detail="تم اعتماد دفع هذه الدورة مسبقاً")
+
+    figures = await cycle_figures(emp, start)
+    paid_timestamp = now_utc()
+
+    if current is not None:
+        updates: dict = {**figures, "status": "paid", "paid_at": paid_timestamp}
+        if payload.allowances is not None:
+            updates["allowances"] = payload.allowances
+        if payload.deductions is not None:
+            updates["deductions"] = payload.deductions
+        merged = {**current, **updates}
+        updates["net"] = net_of(merged)
+        updates["archived_days"] = await settle_cycle({**merged, "id": current["id"]})
+        await db.payroll.update_one({"id": current["id"]}, {"$set": updates})
+        fresh = await db.payroll.find_one({"id": current["id"]})
+    else:
+        item = PayrollItem(
+            employee_id=emp["id"],
+            month=cycle_label(start),
+            base_salary=emp.get("base_salary", 0),
+            allowances=payload.allowances if payload.allowances is not None else emp.get("allowances", 0),
+            deductions=payload.deductions if payload.deductions is not None else 0,
+            status="paid",
+            paid_at=paid_timestamp,
+            **figures,
+        )
+        fresh = item.model_dump()
+        fresh["net"] = net_of(fresh)
+        fresh["archived_days"] = await settle_cycle(fresh)
+        await db.payroll.insert_one(fresh)
+
+    await _notify_payroll_paid(emp, fresh)
+    return _to_model(fresh)
+
+
 @router.post("/generate", response_model=GenerateResult)
 async def generate_payroll(payload: PayrollGenerate):
     """Create/refresh one payslip per employee for THEIR cycle inside the requested month.
-
     Figures (lateness, away time, bonuses, deductions) are always recomputed from the
     cycle's own records; a paid payslip is settled and never rewritten.
     """
@@ -57,14 +239,12 @@ async def generate_payroll(payload: PayrollGenerate):
     employees = await db.employees.find({"status": "active"}).to_list(1000)
     created = 0
     updated = 0
-
     for emp in employees:
         figures = await cycle_figures(emp, reference)
         label = cycle_label(figures["cycle_start"])
         current = await db.payroll.find_one(
             {"employee_id": emp["id"], "cycle_start": figures["cycle_start"]}
         )
-
         if current is None:
             item = PayrollItem(
                 employee_id=emp["id"],
@@ -79,7 +259,6 @@ async def generate_payroll(payload: PayrollGenerate):
             await db.payroll.insert_one(fresh)
             created += 1
             continue
-
         if current.get("status") == "paid":
             continue
         merged = {**current, **figures}
@@ -87,7 +266,6 @@ async def generate_payroll(payload: PayrollGenerate):
             {"id": current["id"]}, {"$set": {**figures, "net": net_of(merged)}}
         )
         updated += 1
-
     return GenerateResult(month=payload.month, created=created, updated=updated)
 
 
@@ -98,33 +276,22 @@ async def update_payroll(item_id: str, payload: PayrollUpdate):
         raise HTTPException(status_code=404, detail="بند المسير غير موجود")
     if doc.get("status") == "paid" and payload.status != "draft":
         raise HTTPException(status_code=409, detail="هذا الراتب مدفوع وتمت تسوية دورته")
-
     updates = payload.model_dump(exclude_none=True)
     if updates:
         merged = {**doc, **updates}
         updates["net"] = net_of(merged)
-        archived = 0
         if updates.get("status") == "paid":
             # Paying the salary settles the cycle: its attendance leaves the running record.
-            archived = await settle_cycle({**doc, **updates})
-            updates["archived_days"] = archived
+            updates["archived_days"] = await settle_cycle({**doc, **updates})
+            updates["paid_at"] = now_utc()
+        elif updates.get("status") == "draft":
+            updates["paid_at"] = None
         await db.payroll.update_one({"id": item_id}, {"$set": updates})
-
     fresh = await db.payroll.find_one({"id": item_id})
     if updates.get("status") == "paid" and doc.get("status") != "paid":
         employee = await db.employees.find_one({"id": doc["employee_id"]})
         if employee:
-            cycle_start = fresh.get("cycle_start") or fresh.get("month", "")
-            cycle_end = fresh.get("cycle_end") or cycle_start
-            await notify_employee_event(
-                kind="payroll",
-                employee=employee,
-                date=cycle_end or today_iso(),
-                message=(
-                    f"تمت تسوية راتبك للفترة {cycle_start} إلى {cycle_end} "
-                    f"بصافي {fresh.get('net', 0):,.0f} د.ع."
-                ),
-            )
+            await _notify_payroll_paid(employee, fresh)
     return _to_model(fresh)
 
 

@@ -299,6 +299,7 @@ class PayrollItem(BaseModel):
     archived_days: int = 0  # attendance records archived when it was paid
     net: float = Field(default=0, ge=0)
     status: Literal["draft", "paid"] = "draft"
+    paid_at: datetime | None = None
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -323,6 +324,43 @@ class GenerateResult(BaseModel):
     month: str
     created: int
     updated: int = 0
+
+
+class EmployeePayrollCycle(BaseModel):
+    employee_id: str
+    cycle_start: str
+    cycle_end: str
+    label: str
+    is_current: bool = False
+    status: Literal["unpaid", "draft", "paid"] = "unpaid"
+    payroll_id: str | None = None
+    base_salary: float = Field(default=0, ge=0)
+    allowances: float = Field(default=0, ge=0)
+    deductions: float = Field(default=0, ge=0)
+    late_minutes: int = 0
+    away_minutes: int = 0
+    late_deduction: float = Field(default=0, ge=0)
+    absence_days: int = 0
+    absence_deduction: float = Field(default=0, ge=0)
+    bonus_total: float = Field(default=0, ge=0)
+    adjustment_deductions: float = Field(default=0, ge=0)
+    archived_days: int = 0
+    net: float = Field(default=0, ge=0)
+    paid_at: datetime | None = None
+
+
+class PayrollCyclePay(BaseModel):
+    employee_id: str
+    cycle_start: str
+    allowances: float | None = Field(default=None, ge=0)
+    deductions: float | None = Field(default=None, ge=0)
+
+    @field_validator("cycle_start")
+    @classmethod
+    def _cycle_start_format(cls, v: str) -> str:
+        if not DATE_RE.match(v):
+            raise ValueError("cycle_start must be YYYY-MM-DD")
+        return v
 
 
 class EmployeeProductCreate(BaseModel):

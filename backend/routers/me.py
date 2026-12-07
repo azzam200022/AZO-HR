@@ -870,20 +870,26 @@ async def my_adjustments(
 async def my_payroll(
     month: str | None = None,
     cycle: Literal["current", "previous"] | None = None,
+    all: bool = False,
     principal: Principal = Depends(require_employee),
 ):
+    if all and (month is not None or cycle is not None):
+        raise HTTPException(status_code=400, detail="اختر عرض كل الدورات أو دورة/شهرًا محددًا")
     if month is not None and cycle is not None:
         raise HTTPException(status_code=400, detail="اختر دورة أو شهرًا واحدًا للمسير")
-
     query = {"employee_id": principal.employee_id}
-    if cycle is not None:
-        employee = await _my_employee(principal)
-        cycle_start, _ = report_cycle_bounds(employee, cycle)
-        query["cycle_start"] = cycle_start
+    if all:
+        docs = await db.payroll.find(query).sort([("cycle_start", -1), ("created_at", -1)]).to_list(200)
     else:
-        query["month"] = month or current_month()
-
-    docs = await db.payroll.find(query).to_list(100)
+        if cycle is not None:
+            employee = await _my_employee(principal)
+            cycle_start, _ = report_cycle_bounds(employee, cycle)
+            query["cycle_start"] = cycle_start
+        else:
+            query["month"] = month or current_month()
+        docs = await db.payroll.find(query).to_list(100)
     for d in docs:
         d["created_at"] = aware(d.get("created_at"))
+        if d.get("paid_at") is not None:
+            d["paid_at"] = aware(d.get("paid_at"))
     return [PayrollItem(**d) for d in docs]

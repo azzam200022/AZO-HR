@@ -27,7 +27,7 @@ import {
 import { onsiteDurationSeconds } from "@/lib/attendance-duration";
 import {
   ATTENDANCE_STATUS_LABELS,
-  PAYROLL_STATUS_LABELS,
+  EMPLOYEE_PAYROLL_STATUS_LABELS,
   type AttendanceRecord,
   type EmployeeReport,
   type PayrollItem,
@@ -75,6 +75,10 @@ export default function MyAttendance() {
     queryKey: ["me", "payroll", "cycle", payslipCycle],
     queryFn: () => apiGet<PayrollItem[]>(`/me/payroll?cycle=${payslipCycle}`),
   });
+  const allPayrollQuery = useQuery({
+    queryKey: ["me", "payroll", "all"],
+    queryFn: () => apiGet<PayrollItem[]>("/me/payroll?all=true"),
+  });
 
   const me = profileQuery.data?.employee;
   const shift = profileQuery.data?.attendance;
@@ -97,6 +101,7 @@ export default function MyAttendance() {
     : undefined;
   const todayRecord = records.find((record) => record.date === today) ?? openOvernightRecord;
   const payslip = (payrollQuery.data ?? [])[0];
+  const paidPayslips = (allPayrollQuery.data ?? []).filter((item) => item.status === "paid");
   const currentReportCycle = profileQuery.data?.attendance;
   const previousReportCycle = previousProfileQuery.data?.attendance;
   const hasPreviousCycle = Boolean(
@@ -570,10 +575,47 @@ export default function MyAttendance() {
             </div>
             <div className="flex items-center justify-center">
               <StatusBadge
-                tone={payslip.status === "paid" ? "indigo" : "amber"}
-                label={PAYROLL_STATUS_LABELS[payslip.status]}
+                tone={payslip.status === "paid" ? "green" : "amber"}
+                label={EMPLOYEE_PAYROLL_STATUS_LABELS[payslip.status]}
                 testid="payslip-status-badge"
               />
+            </div>
+            {payslip.status === "paid" && (
+              <p
+                className="col-span-full rounded-xl bg-emerald-50 px-3 py-2 text-center text-xs font-semibold text-emerald-800"
+                data-testid="payslip-received-banner"
+              >
+                تم اعتماد الدفع — تم استلام راتب الدفعة لهذه الدورة
+                {payslip.paid_at ? ` (${fmtDate(payslip.paid_at)})` : ""}
+              </p>
+            )}
+          </div>
+        )}
+        {paidPayslips.length > 0 && (
+          <div className="mt-4 border-t border-slate-100 pt-3" data-testid="paid-payslips-history">
+            <p className="mb-2 text-xs font-semibold text-slate-700">الدفعات المستلمة</p>
+            <div className="space-y-2">
+              {paidPayslips.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-50/60 px-3 py-2 text-xs"
+                  data-testid={`paid-payslip-item-${item.id}`}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span dir="ltr" className="font-semibold tabular-nums text-slate-800">
+                      {fmtDate(item.cycle_start)} ← {fmtDate(item.cycle_end)}
+                    </span>
+                    <span className="font-bold tabular-nums text-teal-800">
+                      {formatIQD(item.net)}
+                    </span>
+                  </div>
+                  <StatusBadge
+                    tone="green"
+                    label={EMPLOYEE_PAYROLL_STATUS_LABELS.paid}
+                    testid={`paid-payslip-badge-${item.id}`}
+                  />
+                </div>
+              ))}
             </div>
           </div>
         )}
