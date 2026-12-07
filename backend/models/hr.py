@@ -630,6 +630,7 @@ class DisciplineRow(BaseModel):
     cycle_start: str = ""
     cycle_end: str = ""
     days_present: int = 0
+    absent_days: int = 0
     late_days: int = 0
     on_time_days: int = 0
     late_minutes: int = 0
@@ -645,6 +646,7 @@ class DisciplineReport(BaseModel):
     month: str
     rows: list[DisciplineRow] = []
     employees: int = 0
+    total_absent_days: int = 0
     total_late_minutes: int = 0
     total_deduction: float = 0
 

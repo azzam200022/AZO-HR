@@ -365,6 +365,7 @@ export interface DisciplineRow {
   cycle_start: string;
   cycle_end: string;
   days_present: number;
+  absent_days: number;
   late_days: number;
   on_time_days: number;
   late_minutes: number;
@@ -380,6 +381,7 @@ export interface DisciplineReport {
   month: string;
   rows: DisciplineRow[];
   employees: number;
+  total_absent_days?: number;
   total_late_minutes: number;
   total_deduction: number;
 }
