@@ -269,3 +269,15 @@ html.dark [class~="border-teal-200"],
 html.dark [class~="border-teal-300"] {
   border-color: color-mix(in srgb, #14b8a6 35%, var(--border));
 }
+
+/* Never display native browser or WebView play button overlays on the startup intro video. */
+video[data-intro-video="true"]::-webkit-media-controls,
+video[data-intro-video="true"]::-webkit-media-controls-enclosure,
+video[data-intro-video="true"]::-webkit-media-controls-panel,
+video[data-intro-video="true"]::-webkit-media-controls-play-button,
+video[data-intro-video="true"]::-webkit-media-controls-start-playback-button {
+  display: none !important;
+  -webkit-appearance: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}

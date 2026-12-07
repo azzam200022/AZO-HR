@@ -1,13 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { Capacitor } from "@capacitor/core";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/lib/auth";
+import { cn } from "@/lib/utils";
+
+const DARK_POSTER =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'%3E%3Crect width='1' height='1' fill='%23020617'/%3E%3C/svg%3E";
 
 export default function StartupIntro() {
   const { isLoading } = useAuth();
+  const isNative = Capacitor.isNativePlatform();
   const videoRef = useRef<HTMLVideoElement>(null);
   const [videoReady, setVideoReady] = useState(false);
   const [videoStarted, setVideoStarted] = useState(false);
   const [videoFinished, setVideoFinished] = useState(false);
-  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [isOnline, setIsOnline] = useState(
     () => typeof navigator === "undefined" || navigator.onLine,
   );
@@ -24,35 +29,39 @@ export default function StartupIntro() {
     };
   }, []);
 
+  const attemptAutoplay = useCallback(async () => {
+    const video = videoRef.current;
+    if (!video || !video.paused) return;
+
+    if (!isNative) {
+      video.defaultMuted = true;
+      video.muted = true;
+    }
+
+    try {
+      await video.play();
+    } catch {
+      // Fall back to muted autoplay if unmuted playback is blocked, and dismiss cleanly if
+      // the device blocks even muted autoplay (e.g., strict power-saving mode).
+      try {
+        video.defaultMuted = true;
+        video.muted = true;
+        await video.play();
+      } catch {
+        setVideoFinished(true);
+      }
+    }
+  }, [isNative]);
+
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
 
-    let active = true;
-    void video.play().then(
-      () => {
-        if (active) setAutoplayBlocked(false);
-      },
-      () => {
-        if (active) setAutoplayBlocked(true);
-      },
-    );
-
+    void attemptAutoplay();
     return () => {
-      active = false;
       video.pause();
     };
-  }, []);
-
-  const startVideo = () => {
-    const video = videoRef.current;
-    if (!video) return;
-
-    void video.play().then(
-      () => setAutoplayBlocked(false),
-      () => setAutoplayBlocked(true),
-    );
-  };
+  }, [attemptAutoplay]);
 
   const showIntro = !videoFinished || isLoading || !isOnline;
   if (!showIntro) return null;
@@ -69,36 +78,33 @@ export default function StartupIntro() {
       {!videoFinished && (
         <video
           ref={videoRef}
-          className="h-full w-full object-cover"
+          data-intro-video="true"
+          className={cn(
+            "pointer-events-none h-full w-full select-none object-cover transition-opacity duration-200",
+            videoStarted ? "opacity-100" : "opacity-0",
+          )}
           src={`${import.meta.env.BASE_URL}app-intro.mp4`}
+          poster={DARK_POSTER}
           autoPlay
+          muted={!isNative}
           playsInline
+          controls={false}
+          disablePictureInPicture
+          disableRemotePlayback
           preload="auto"
           aria-label="مقدمة تطبيق مواردي"
-          onCanPlay={() => setVideoReady(true)}
-          onPlay={() => setVideoStarted(true)}
+          onLoadedData={() => {
+            setVideoReady(true);
+            void attemptAutoplay();
+          }}
+          onCanPlay={() => {
+            setVideoReady(true);
+            void attemptAutoplay();
+          }}
+          onPlaying={() => setVideoStarted(true)}
           onEnded={() => setVideoFinished(true)}
           onError={() => setVideoFinished(true)}
         />
-      )}
-
-      {!videoStarted && !videoFinished && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-slate-950/55 px-6 text-center">
-          <p className="max-w-xs text-sm leading-6 text-white">
-            {autoplayBlocked && videoReady
-              ? "اضغط لبدء مقدمة التطبيق بالصوت."
-              : "جارٍ تجهيز المقدمة بالصوت…"}
-          </p>
-          {autoplayBlocked && videoReady && (
-            <button
-              type="button"
-              className="rounded-xl bg-white px-5 py-3 text-sm font-bold text-slate-900"
-              onClick={startVideo}
-            >
-              تشغيل المقدمة بالصوت
-            </button>
-          )}
-        </div>
       )}
 
       {!videoFinished && (
