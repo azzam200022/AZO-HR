@@ -1,10 +1,34 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Award, Clock3, MapPinOff, TrendingDown } from "lucide-react";
-import { apiGet } from "@/lib/api";
-import { currentMonthStr, formatIQD, formatNumber, lateLabel, monthLabel, shiftLabel } from "@/lib/format";
-import type { DisciplineReport } from "@/lib/types";
+import { Award, Clock, Clock3, FileText, MapPinOff, Search, TrendingDown } from "lucide-react";
+import { apiGet, getApiOrigin } from "@/lib/api";
+import {
+  currentMonthStr,
+  fmtDate,
+  formatIQD,
+  formatNumber,
+  lateLabel,
+  monthLabel,
+  shiftLabel,
+} from "@/lib/format";
+import type { DisciplineReport, DisciplineRow, Employee } from "@/lib/types";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -14,6 +38,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { EmptyState, FadeIn, LoadingBlock, PageHeader } from "@/components/shared";
+import EmployeeAvatar from "@/components/EmployeeAvatar";
 import { cn } from "@/lib/utils";
 
 const rankTone = (rank: number) =>
@@ -34,16 +59,49 @@ const scoreTone = (score: number) =>
         ? "text-amber-700"
         : "text-rose-700";
 
+const FILTER_LABELS: Record<string, string> = {
+  all: "كل المستويات",
+  excellent: "التزام ممتاز (٩٠٪+)",
+  delayed: "لديهم تأخير أو خصم",
+};
+
 export default function Discipline() {
   const [month, setMonth] = useState(currentMonthStr());
+  const [search, setSearch] = useState("");
+  const [commitmentFilter, setCommitmentFilter] = useState("all");
+  const [detailsFor, setDetailsFor] = useState<DisciplineRow | null>(null);
 
   const reportQuery = useQuery({
     queryKey: ["discipline", month],
     queryFn: () => apiGet<DisciplineReport>(`/reports/discipline?month=${month}`),
   });
+  const employeesQuery = useQuery({
+    queryKey: ["employees"],
+    queryFn: () => apiGet<Employee[]>("/employees"),
+  });
 
   const report = reportQuery.data;
   const rows = report?.rows ?? [];
+  const employees = employeesQuery.data ?? [];
+  const employeeById = (id: string) => employees.find((e) => e.id === id);
+
+  const filteredRows = rows.filter((row) => {
+    const term = search.trim().toLowerCase();
+    const matchesSearch =
+      !term ||
+      row.name.toLowerCase().includes(term) ||
+      (row.job_title ?? "").toLowerCase().includes(term);
+    const matchesCommitment =
+      commitmentFilter === "all" ||
+      (commitmentFilter === "excellent" && row.days_present > 0 && row.score >= 90) ||
+      (commitmentFilter === "delayed" && (row.total_late_minutes > 0 || row.deduction > 0));
+    return matchesSearch && matchesCommitment;
+  });
+
+  const activeDetailsRow = detailsFor
+    ? (rows.find((r) => r.employee_id === detailsFor.employee_id) ?? detailsFor)
+    : null;
+  const detailsEmployee = activeDetailsRow ? employeeById(activeDetailsRow.employee_id) : undefined;
 
   return (
     <FadeIn>
@@ -61,6 +119,29 @@ export default function Discipline() {
           />
         }
       />
+
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <div className="relative min-w-56 flex-1">
+          <Search className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="ابحث باسم الموظف أو المسمى الوظيفي..."
+            className="ps-9"
+            data-testid="discipline-search-input"
+          />
+        </div>
+        <Select value={commitmentFilter} onValueChange={(value: string) => setCommitmentFilter(value)}>
+          <SelectTrigger className="w-48" data-testid="discipline-commitment-filter">
+            <SelectValue>{(v: string) => FILTER_LABELS[v] ?? "كل المستويات"}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">كل المستويات</SelectItem>
+            <SelectItem value="excellent">التزام ممتاز (٩٠٪+)</SelectItem>
+            <SelectItem value="delayed">لديهم تأخير أو خصم</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
 
       <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
@@ -99,100 +180,348 @@ export default function Discipline() {
           title="لا توجد بيانات انضباط"
           description="لا يوجد موظفون نشِطون أو سجلات حضور خلال هذا الشهر."
         />
+      ) : filteredRows.length === 0 ? (
+        <EmptyState
+          title="لا توجد نتائج مطابقة"
+          description="جرّب تغيير عبارة البحث أو فلتر الالتزام."
+        />
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>الترتيب</TableHead>
-                <TableHead>الموظف</TableHead>
-                <TableHead>وقت الدوام</TableHead>
-                <TableHead>أيام الحضور</TableHead>
-                <TableHead>في الوقت</TableHead>
-                <TableHead>أيام التأخير</TableHead>
-                <TableHead>مجموع التأخير</TableHead>
-                <TableHead>مغادرة الموقع</TableHead>
-                <TableHead>الخصم</TableHead>
-                <TableHead>درجة الالتزام</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((row) => (
-                <TableRow key={row.employee_id} data-testid={`discipline-row-${row.employee_id}`}>
-                  <TableCell>
-                    <span
-                      className={cn(
-                        "flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold",
-                        rankTone(row.rank),
-                      )}
-                      data-testid={`discipline-rank-${row.employee_id}`}
-                    >
-                      {formatNumber(row.rank)}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <span className="block text-sm font-semibold text-slate-900">{row.name}</span>
-                    <span className="block text-[11px] text-slate-500">{row.job_title}</span>
-                  </TableCell>
-                  <TableCell className="text-xs tabular-nums text-slate-500" dir="ltr">
-                    {shiftLabel(row.shift_start, row.shift_end)}
-                  </TableCell>
-                  <TableCell className="text-sm tabular-nums text-slate-600">
-                    {formatNumber(row.days_present)}
-                  </TableCell>
-                  <TableCell className="text-sm tabular-nums text-emerald-700">
-                    {formatNumber(row.on_time_days)}
-                  </TableCell>
-                  <TableCell className="text-sm tabular-nums text-amber-700">
-                    {formatNumber(row.late_days)}
-                  </TableCell>
-                  <TableCell className="text-sm tabular-nums text-slate-700">
-                    {lateLabel(row.total_late_minutes)}
-                  </TableCell>
-                  <TableCell className="text-sm tabular-nums text-rose-700">
-                    {row.away_minutes > 0 ? (
-                      <span className="inline-flex items-center gap-1">
-                        <MapPinOff className="h-3 w-3" />
-                        {lateLabel(row.away_minutes)}
-                      </span>
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-sm tabular-nums text-rose-700">
-                    {row.deduction > 0 ? formatIQD(row.deduction) : <span className="text-slate-400">—</span>}
-                  </TableCell>
-                  <TableCell>
-                    {row.days_present === 0 ? (
+        <>
+          {/* Mobile card list (zero horizontal scrolling, matching Employees & Payroll) */}
+          <div className="grid gap-3 md:hidden" data-testid="discipline-mobile-list">
+            {filteredRows.map((row) => {
+              const emp = employeeById(row.employee_id);
+              return (
+                <div
+                  key={row.employee_id}
+                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
+                  data-testid={`discipline-card-${row.employee_id}`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2.5">
                       <span
-                        className="text-xs text-slate-400"
-                        data-testid={`discipline-score-${row.employee_id}`}
+                        className={cn(
+                          "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold",
+                          rankTone(row.rank),
+                        )}
                       >
-                        لا حضور هذا الشهر
+                        {formatNumber(row.rank)}
+                      </span>
+                      <EmployeeAvatar
+                        name={row.name}
+                        photoUrl={
+                          emp?.has_photo
+                            ? `${getApiOrigin()}/api/employees/${emp.id}/photo`
+                            : undefined
+                        }
+                        testId={`discipline-mobile-avatar-${row.employee_id}`}
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-slate-900">{row.name}</p>
+                        <p className="mt-0.5 truncate text-xs text-slate-500">
+                          {row.job_title || "—"}
+                        </p>
+                      </div>
+                    </div>
+                    {row.days_present === 0 ? (
+                      <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-500">
+                        لا حضور
                       </span>
                     ) : (
-                    <div className="flex items-center gap-2">
                       <span
-                        className={cn("text-sm font-bold tabular-nums", scoreTone(row.score))}
-                        data-testid={`discipline-score-${row.employee_id}`}
+                        className={cn(
+                          "shrink-0 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold tabular-nums",
+                          scoreTone(row.score),
+                        )}
                       >
                         {formatNumber(row.score)}%
                       </span>
-                      <span className="h-1.5 w-16 overflow-hidden rounded-full bg-slate-100">
-                        <span
-                          className="block h-full rounded-full bg-gradient-to-l from-teal-500 to-teal-600 transition-[width] duration-500"
-                          style={{ width: `${row.score}%` }}
-                        />
+                    )}
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs">
+                    <div>
+                      <span className="block text-[11px] text-slate-500">الحضور</span>
+                      <span className="font-bold tabular-nums text-slate-800">
+                        {formatNumber(row.days_present)} يوم
                       </span>
                     </div>
-                    )}
-                  </TableCell>
+                    <div>
+                      <span className="block text-[11px] text-slate-500">مجموع التأخير</span>
+                      <span className="font-semibold tabular-nums text-amber-700">
+                        {row.total_late_minutes > 0 ? lateLabel(row.total_late_minutes) : "في الوقت"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[11px] text-slate-500">الخصم</span>
+                      <span className="font-bold tabular-nums text-rose-700">
+                        {row.deduction > 0 ? formatIQD(row.deduction) : "—"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+                    <span className="inline-flex items-center gap-1 text-[11px] tabular-nums text-slate-500">
+                      <Clock className="h-3.5 w-3.5 text-teal-600" />
+                      <span dir="ltr">{shiftLabel(row.shift_start, row.shift_end)}</span>
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setDetailsFor(row)}
+                      data-testid={`discipline-mobile-details-btn-${row.employee_id}`}
+                    >
+                      <FileText className="h-4 w-4" />
+                      تفاصيل
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Compact desktop table without horizontal scrolling */}
+          <div className="hidden rounded-2xl border border-slate-200 bg-white shadow-xs md:block">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>الترتيب</TableHead>
+                  <TableHead>الموظف</TableHead>
+                  <TableHead>الحضور والتأخير</TableHead>
+                  <TableHead>درجة الالتزام</TableHead>
+                  <TableHead className="text-end">إجراءات</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+              </TableHeader>
+              <TableBody>
+                {filteredRows.map((row) => {
+                  const emp = employeeById(row.employee_id);
+                  return (
+                    <TableRow key={row.employee_id} data-testid={`discipline-row-${row.employee_id}`}>
+                      <TableCell>
+                        <span
+                          className={cn(
+                            "flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold",
+                            rankTone(row.rank),
+                          )}
+                          data-testid={`discipline-rank-${row.employee_id}`}
+                        >
+                          {formatNumber(row.rank)}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-3">
+                          <EmployeeAvatar
+                            name={row.name}
+                            photoUrl={
+                              emp?.has_photo
+                                ? `${getApiOrigin()}/api/employees/${emp.id}/photo`
+                                : undefined
+                            }
+                            testId={`discipline-avatar-${row.employee_id}`}
+                          />
+                          <div>
+                            <p className="text-sm font-semibold text-slate-900">{row.name}</p>
+                            <p className="text-xs text-slate-500">{row.job_title || "—"}</p>
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="space-y-0.5 text-xs tabular-nums">
+                          <p className="font-semibold text-slate-800">
+                            {formatNumber(row.days_present)} يوم حضور
+                            {row.late_days > 0 && (
+                              <span className="ms-2 text-amber-700">
+                                • {lateLabel(row.total_late_minutes)}
+                              </span>
+                            )}
+                          </p>
+                          {row.deduction > 0 && (
+                            <p className="font-semibold text-rose-700">
+                              خصم: {formatIQD(row.deduction)}
+                            </p>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        {row.days_present === 0 ? (
+                          <span
+                            className="text-xs text-slate-400"
+                            data-testid={`discipline-score-${row.employee_id}`}
+                          >
+                            لا حضور هذا الشهر
+                          </span>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={cn("text-sm font-bold tabular-nums", scoreTone(row.score))}
+                              data-testid={`discipline-score-${row.employee_id}`}
+                            >
+                              {formatNumber(row.score)}%
+                            </span>
+                            <span className="h-1.5 w-16 overflow-hidden rounded-full bg-slate-100">
+                              <span
+                                className="block h-full rounded-full bg-gradient-to-l from-teal-500 to-teal-600 transition-[width] duration-500"
+                                style={{ width: `${row.score}%` }}
+                              />
+                            </span>
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-end">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setDetailsFor(row)}
+                          data-testid={`discipline-details-btn-${row.employee_id}`}
+                        >
+                          <FileText className="h-4 w-4" />
+                          تفاصيل
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        </>
       )}
+
+      {/* Discipline Full Details Dialog */}
+      <Dialog
+        open={activeDetailsRow !== null}
+        onOpenChange={(open) => !open && setDetailsFor(null)}
+      >
+        <DialogContent
+          className="max-h-[calc(100dvh-2rem)] max-w-xl overflow-y-auto overscroll-y-contain"
+          data-testid="discipline-details-dialog"
+        >
+          <DialogHeader>
+            <DialogTitle>تفاصيل الانضباط: {activeDetailsRow?.name ?? ""}</DialogTitle>
+            <DialogDescription>
+              ملخص الحضور والالتزام والتأخير ومغادرة الموقع للموظف.
+            </DialogDescription>
+          </DialogHeader>
+
+          {activeDetailsRow && (
+            <div className="space-y-4">
+              <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span
+                    className={cn(
+                      "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold",
+                      rankTone(activeDetailsRow.rank),
+                    )}
+                  >
+                    {formatNumber(activeDetailsRow.rank)}
+                  </span>
+                  <EmployeeAvatar
+                    name={activeDetailsRow.name}
+                    photoUrl={
+                      detailsEmployee?.has_photo
+                        ? `${getApiOrigin()}/api/employees/${detailsEmployee.id}/photo`
+                        : undefined
+                    }
+                    size="md"
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-slate-900">
+                      {activeDetailsRow.name}
+                    </p>
+                    <p className="truncate text-xs text-slate-600">
+                      {activeDetailsRow.job_title || "—"}
+                    </p>
+                    <p className="mt-1 flex flex-wrap items-center gap-2 text-[11px] tabular-nums text-slate-500">
+                      <span dir="ltr">
+                        {shiftLabel(activeDetailsRow.shift_start, activeDetailsRow.shift_end)}
+                      </span>
+                      {activeDetailsRow.cycle_start && activeDetailsRow.cycle_end && (
+                        <span dir="ltr">
+                          • {fmtDate(activeDetailsRow.cycle_start)} ←{" "}
+                          {fmtDate(activeDetailsRow.cycle_end)}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <div className="text-end">
+                  <p className="text-[11px] text-slate-500">درجة الالتزام</p>
+                  <p
+                    className={cn(
+                      "text-lg font-bold tabular-nums",
+                      activeDetailsRow.days_present === 0
+                        ? "text-slate-400"
+                        : scoreTone(activeDetailsRow.score),
+                    )}
+                  >
+                    {activeDetailsRow.days_present === 0
+                      ? "لا حضور"
+                      : `${formatNumber(activeDetailsRow.score)}%`}
+                  </p>
+                </div>
+              </section>
+
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="text-[11px] text-slate-500">أيام الحضور</p>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-slate-900">
+                    {formatNumber(activeDetailsRow.days_present)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="text-[11px] text-slate-500">في الوقت</p>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-emerald-700">
+                    {formatNumber(activeDetailsRow.on_time_days)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="text-[11px] text-slate-500">أيام التأخير</p>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-amber-700">
+                    {formatNumber(activeDetailsRow.late_days)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="text-[11px] text-slate-500">مجموع التأخير</p>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-slate-800">
+                    {activeDetailsRow.total_late_minutes > 0
+                      ? lateLabel(activeDetailsRow.total_late_minutes)
+                      : "في الوقت"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="text-[11px] text-slate-500">مغادرة الموقع</p>
+                  <p className="mt-1 flex items-center gap-1 text-sm font-bold tabular-nums text-rose-700">
+                    {activeDetailsRow.away_minutes > 0 ? (
+                      <>
+                        <MapPinOff className="h-3.5 w-3.5" />
+                        {lateLabel(activeDetailsRow.away_minutes)}
+                      </>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3">
+                  <p className="text-[11px] text-rose-700">الخصم</p>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-rose-800">
+                    {activeDetailsRow.deduction > 0 ? formatIQD(activeDetailsRow.deduction) : "—"}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setDetailsFor(null)}
+              data-testid="discipline-details-close-btn"
+            >
+              إغلاق
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </FadeIn>
   );
 }
