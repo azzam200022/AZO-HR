@@ -1,6 +1,7 @@
 import Capacitor
 import CoreLocation
 import Foundation
+import UIKit
 import WebKit
 
 private struct PendingLocation: Codable {
@@ -35,7 +36,8 @@ public class BackgroundTrackingPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
     private let locationManager = CLLocationManager()
     private let defaults = UserDefaults.standard
     private let queueLock = NSLock()
-    private let maximumLocationAccuracyM = 50.0
+    private let maximumLocationAccuracyM = 150.0
+    private var activeObserver: NSObjectProtocol?
     private let maximumLocationAgeSeconds: TimeInterval = 30
     private let maximumFutureLocationSeconds: TimeInterval = 5
     private var permissionCall: CAPPluginCall?
@@ -52,11 +54,25 @@ public class BackgroundTrackingPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
         static let lastLocationAt = "azo.backgroundLocation.lastLocationAt"
     }
 
+    deinit {
+        if let activeObserver {
+            NotificationCenter.default.removeObserver(activeObserver)
+        }
+    }
+
     override public func load() {
         locationManager.delegate = self
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.flushPending()
+        }
         if defaults.bool(forKey: Key.active),
            locationManager.authorizationStatus == .authorizedAlways {
             beginLocationUpdates()
+            flushPending()
         }
     }
 
@@ -118,13 +134,19 @@ public class BackgroundTrackingPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
             return
         }
 
+        let sameSession = defaults.bool(forKey: Key.active)
+            && defaults.string(forKey: Key.apiBaseUrl) == apiBaseUrl
+            && defaults.string(forKey: Key.employeeID) == employeeID
         defaults.set(apiBaseUrl, forKey: Key.apiBaseUrl)
         defaults.set(employeeID, forKey: Key.employeeID)
         defaults.set(true, forKey: Key.active)
         defaults.set(false, forKey: Key.manualStop)
-        defaults.set(0, forKey: Key.lastLocationAt)
-        lastAcceptedLocationAt = nil
+        if !sameSession {
+            defaults.set(0, forKey: Key.lastLocationAt)
+            lastAcceptedLocationAt = nil
+        }
         beginLocationUpdates()
+        flushPending()
         call.resolve(["active": true])
     }
 
@@ -294,9 +316,10 @@ public class BackgroundTrackingPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
 
         webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
             guard let self else { return }
-            let matchingCookies = cookies.filter {
-                $0.name == "hr_session" &&
-                (url.host == $0.domain || url.host?.hasSuffix($0.domain) == true)
+            let matchingCookies = cookies.filter { cookie in
+                guard cookie.name == "hr_session", let host = url.host else { return false }
+                let domain = cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
+                return host == domain || host.hasSuffix(".\(domain)")
             }
             let cookieHeader = matchingCookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
             guard !cookieHeader.isEmpty else {

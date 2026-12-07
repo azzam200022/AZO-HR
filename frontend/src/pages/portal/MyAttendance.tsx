@@ -6,6 +6,7 @@ import { CheckCircle2, Clock3, Fingerprint, LogOut, MapPin } from "lucide-react"
 import { apiGet, apiPost } from "@/lib/api";
 import { findOpenOvernightRecord } from "@/lib/overnight-attendance";
 import {
+  getBackgroundLocationStatus,
   requestBackgroundLocationPermissions,
   startBackgroundLocationTracking,
   stopBackgroundLocationTracking,
@@ -196,6 +197,23 @@ export default function MyAttendance() {
     queryFn: async () => null,
     enabled: false,
   });
+  const backgroundStatusQuery = useQuery({
+    queryKey: ["me", "background-location-status"],
+    queryFn: getBackgroundLocationStatus,
+    enabled: supportsBackgroundLocation() && liveNow && Boolean(myLocation) && trackingConsent,
+    refetchInterval: 10_000,
+  });
+  const resumeBackgroundMutation = useMutation({
+    mutationFn: async () => {
+      if (!me?.id) throw new Error("تعذر تحديد حساب الموظف.");
+      return startBackgroundLocationTracking(me.id, true);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["me", "background-location-status"] });
+      toast.success("تم استئناف تتبع الموقع بالخلفية.");
+    },
+    onError: (error) => toast.error(errorText(error)),
+  });
   const presence = presenceQuery.data ?? null;
   const elapsedLabel = () => {
     if (!todayRecord?.check_in) return "0س 0د 00ث";
@@ -314,9 +332,11 @@ export default function MyAttendance() {
     onSuccess: () => {
       invalidate();
       if (supportsBackgroundLocation() && me?.id && myLocation && trackingConsent) {
-        void startBackgroundLocationTracking(me.id, false).catch((error) => {
-          toast.error(error instanceof Error ? error.message : "تعذر بدء تتبع الموقع بالخلفية.");
-        });
+        void startBackgroundLocationTracking(me.id, false)
+          .then(() => queryClient.invalidateQueries({ queryKey: ["me", "background-location-status"] }))
+          .catch((error) => {
+            toast.error(error instanceof Error ? error.message : "تعذر بدء تتبع الموقع بالخلفية.");
+          });
       }
       toast.success("تم تسجيل حضورك — يوماً سعيداً!");
     },
@@ -444,6 +464,27 @@ export default function MyAttendance() {
               >
                 فعّل تتبع الموقع أثناء الدوام من ملفك الشخصي قبل تسجيل الحضور
               </Link>
+            )}
+
+            {supportsBackgroundLocation() && liveNow && myLocation && trackingConsent && backgroundStatusQuery.data && (
+              backgroundStatusQuery.data.active ? (
+                <div
+                  className="rounded-full bg-teal-500/20 px-4 py-1.5 text-xs font-semibold text-teal-100"
+                  data-testid="background-tracking-active-badge"
+                >
+                  تتبع الموقع بالخلفية يعمل
+                </div>
+              ) : backgroundStatusQuery.data.manuallyStopped ? (
+                <button
+                  type="button"
+                  onClick={() => resumeBackgroundMutation.mutate()}
+                  disabled={resumeBackgroundMutation.isPending}
+                  className="rounded-full bg-amber-500/25 px-4 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/35 disabled:opacity-60"
+                  data-testid="resume-background-tracking-btn"
+                >
+                  تتبع الخلفية متوقف من الإشعار — اضغط للاستئناف
+                </button>
+              ) : null
             )}
 
             {/* Live geofence state while punched in */}

@@ -151,6 +151,7 @@ export default function PresenceTracker() {
       ) return;
       try {
         await startBackgroundLocationTracking(employeeId, false);
+        void queryClient.invalidateQueries({ queryKey: ["me", "background-location-status"] });
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "تعذر بدء تتبع الموقع بالخلفية.");
       }
@@ -158,7 +159,7 @@ export default function PresenceTracker() {
     return () => {
       cancelled = true;
     };
-  }, [employeeId, live, location?.id, trackingConsent]);
+  }, [employeeId, live, location?.id, queryClient, trackingConsent]);
 
   return null;
 }

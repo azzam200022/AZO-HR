@@ -2,6 +2,7 @@ package com.azzam200022.azo;
 
 import android.content.Intent;
 import android.os.Build;
+import android.webkit.CookieManager;
 
 import androidx.core.content.ContextCompat;
 
@@ -21,6 +22,8 @@ public class BackgroundTrackingPlugin extends Plugin {
             call.reject("تعذر إعداد رابط الخادم أو حساب الموظف.");
             return;
         }
+
+        CookieManager.getInstance().flush();
 
         Intent intent = new Intent(getContext(), BackgroundLocationService.class);
         intent.setAction(BackgroundLocationService.ACTION_START);
@@ -42,13 +45,20 @@ public class BackgroundTrackingPlugin extends Plugin {
 
     @PluginMethod
     public void stop(PluginCall call) {
+        boolean manual = call.getData().optBoolean("manual", false);
         Intent intent = new Intent(getContext(), BackgroundLocationService.class);
         intent.setAction(BackgroundLocationService.ACTION_STOP);
-        intent.putExtra(
-            BackgroundLocationService.EXTRA_MANUAL_STOP,
-            call.getData().optBoolean("manual", false)
-        );
-        getContext().startService(intent);
+        intent.putExtra(BackgroundLocationService.EXTRA_MANUAL_STOP, manual);
+        if (BackgroundLocationService.isRunning(getContext())) {
+            try {
+                getContext().startService(intent);
+            } catch (Exception ignored) {
+                BackgroundLocationService.clearStoppedState(getContext(), manual);
+                getContext().stopService(intent);
+            }
+        } else {
+            BackgroundLocationService.clearStoppedState(getContext(), manual);
+        }
         JSObject result = new JSObject();
         result.put("active", false);
         call.resolve(result);
