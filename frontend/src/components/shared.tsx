@@ -198,7 +198,13 @@ export function ConfirmDeleteDialog({
   );
 }
 
-export function LeaveReviewButtons({ leave }: { leave: LeaveWithEmployee }) {
+export function LeaveReviewButtons({
+  leave,
+  testidPrefix = "leave",
+}: {
+  leave: LeaveWithEmployee;
+  testidPrefix?: string;
+}) {
   const queryClient = useQueryClient();
   const [rejectOpen, setRejectOpen] = useState(false);
   const [note, setNote] = useState("");
@@ -206,6 +212,7 @@ export function LeaveReviewButtons({ leave }: { leave: LeaveWithEmployee }) {
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     queryClient.invalidateQueries({ queryKey: ["leaves"] });
+    queryClient.invalidateQueries({ queryKey: ["employees", leave.employee_id, "report"] });
   };
 
   const { mutate: approve, isPending: approving } = useMutation({
@@ -234,7 +241,7 @@ export function LeaveReviewButtons({ leave }: { leave: LeaveWithEmployee }) {
         size="sm"
         onClick={() => approve()}
         disabled={approving}
-        data-testid={`leave-approve-btn-${leave.id}`}
+        data-testid={`${testidPrefix}-approve-btn-${leave.id}`}
       >
         موافقة
       </Button>
@@ -242,7 +249,7 @@ export function LeaveReviewButtons({ leave }: { leave: LeaveWithEmployee }) {
         size="sm"
         variant="outline"
         onClick={() => setRejectOpen(true)}
-        data-testid={`leave-reject-btn-${leave.id}`}
+        data-testid={`${testidPrefix}-reject-btn-${leave.id}`}
       >
         رفض
       </Button>
