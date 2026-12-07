@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
-from models.auth import Principal
 from models.hr import PayrollCyclePay
 
 
@@ -103,6 +102,7 @@ async def test_pay_employee_cycle_approves_selected_cycle_and_notifies_employee(
     monkeypatch.setenv("DB_NAME", "payroll_cycle_test")
 
     from lib import db as db_mod
+    from lib.auth import Principal
     from lib import notify as notify_mod
     from routers import me as me_router
     from routers import payroll as payroll_router
