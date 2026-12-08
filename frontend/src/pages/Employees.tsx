@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Clock, Copy, FileText, KeyRound, MapPin, Pencil, Plus, Search, Trash2, UserRoundCheck, UserRoundX } from "lucide-react";
+import { Clock, Copy, FileDown, FileText, KeyRound, Loader2, MapPin, Pencil, Plus, Search, Trash2, UserRoundCheck, UserRoundX } from "lucide-react";
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut, getApiOrigin } from "@/lib/api";
 import { preparePhotoData } from "@/lib/photo-upload";
 import { currentMonthStr, errorText, fmtDate, formatIQD, shiftLabel, todayStr } from "@/lib/format";
@@ -113,6 +113,7 @@ export default function Employees() {
   const [selectedAdjustmentsCycle, setSelectedAdjustmentsCycle] =
     useState<CycleMode>("current");
   const [selectedPreviousStart, setSelectedPreviousStart] = useState("");
+  const [pdfDownloading, setPdfDownloading] = useState(false);
 
   const reportQuery = useQuery({
     queryKey: ["employee-report", reportFor?.id, reportMonth],
@@ -214,6 +215,28 @@ export default function Employees() {
       toast.success(`تم نسخ الرمز ${code}`);
     } catch {
       toast.error("تعذر النسخ — انسخ الرمز يدوياً");
+    }
+  };
+
+  const downloadReportPdf = async () => {
+    if (!reportFor || !reportQuery.data?.attendance.cycle_start || pdfDownloading) return;
+    setPdfDownloading(true);
+    try {
+      const { downloadEmployeePayrollPdf } = await import("@/lib/payroll-pdf");
+      const res = await downloadEmployeePayrollPdf({
+        employeeId: reportFor.id,
+        cycleStart: reportQuery.data.attendance.cycle_start,
+        cycleEnd: reportQuery.data.attendance.cycle_end,
+      });
+      if (res.outcome === "downloaded") {
+        toast.success(`تم تحميل كشف الراتب والحضور PDF (${res.filename})`);
+      } else if (res.outcome === "shared") {
+        toast.success("تم تجهيز كشف الراتب والحضور PDF للمشاركة أو الحفظ");
+      }
+    } catch (error) {
+      toast.error(errorText(error));
+    } finally {
+      setPdfDownloading(false);
     }
   };
 
@@ -968,7 +991,21 @@ export default function Employees() {
                 </Button>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3">
+              <div className="grid grid-cols-3 gap-2 border-t border-slate-100 pt-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!reportQuery.data?.attendance.cycle_start || pdfDownloading}
+                  onClick={() => void downloadReportPdf()}
+                  data-testid={`download-employee-pdf-${reportFor.id}`}
+                >
+                  {pdfDownloading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <FileDown className="h-4 w-4" />
+                  )}
+                  كشف PDF
+                </Button>
                 <Button
                   type="button"
                   variant="outline"

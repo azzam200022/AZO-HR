@@ -3,16 +3,19 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   BadgeCheck,
+  FileDown,
   FileSpreadsheet,
   FileText,
   Gift,
   History,
+  Loader2,
   Pencil,
   Search,
   Trash2,
 } from "lucide-react";
 
 import { apiDelete, apiGet, apiPatch, apiPost, getApiOrigin } from "@/lib/api";
+import type { DownloadEmployeePayrollPdfParams } from "@/lib/payroll-pdf";
 import EmployeeAvatar from "@/components/EmployeeAvatar";
 import {
   currentMonthStr,
@@ -92,6 +95,7 @@ export default function Payroll() {
   const [detailsFor, setDetailsFor] = useState<PayrollItem | null>(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [pdfTargetKey, setPdfTargetKey] = useState<string | null>(null);
 
   const itemsQuery = useQuery({
     queryKey: ["payroll", month],
@@ -289,6 +293,27 @@ export default function Payroll() {
       ? employees
       : activeEmployees;
 
+  const handleDownloadPdf = async (
+    key: string,
+    params: DownloadEmployeePayrollPdfParams,
+  ) => {
+    if (pdfTargetKey) return;
+    setPdfTargetKey(key);
+    try {
+      const { downloadEmployeePayrollPdf } = await import("@/lib/payroll-pdf");
+      const result = await downloadEmployeePayrollPdf(params);
+      if (result.outcome === "downloaded") {
+        toast.success(`تم تحميل كشف الراتب PDF (${result.filename})`);
+      } else if (result.outcome === "shared") {
+        toast.success("تم تجهيز كشف الراتب PDF للمشاركة أو الحفظ");
+      }
+    } catch (error) {
+      toast.error(errorText(error));
+    } finally {
+      setPdfTargetKey(null);
+    }
+  };
+
   const statusTone = (status: PayrollStatus) =>
     status === "paid" ? "green" : status === "pending_receipt" ? "indigo" : "amber";
 
@@ -470,6 +495,28 @@ export default function Payroll() {
                     <Button
                       size="sm"
                       variant="outline"
+                      disabled={!item.cycle_start || pdfTargetKey !== null}
+                      onClick={() =>
+                        void handleDownloadPdf(`mobile-${item.id}`, {
+                          employeeId: item.employee_id,
+                          cycleStart: item.cycle_start,
+                          cycleEnd: item.cycle_end,
+                          cycleOverride: item,
+                        })
+                      }
+                      data-testid={`payroll-mobile-pdf-btn-${item.id}`}
+                      title="تحميل كشف الراتب والحضور PDF"
+                    >
+                      {pdfTargetKey === `mobile-${item.id}` ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <FileDown className="h-4 w-4" />
+                      )}
+                      PDF
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
                       onClick={() => openAdjust(item)}
                       data-testid={`payroll-mobile-adjust-btn-${item.id}`}
                     >
@@ -575,6 +622,28 @@ export default function Payroll() {
                           >
                             <FileText className="h-4 w-4" />
                             تفاصيل
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={!item.cycle_start || pdfTargetKey !== null}
+                            onClick={() =>
+                              void handleDownloadPdf(`row-${item.id}`, {
+                                employeeId: item.employee_id,
+                                cycleStart: item.cycle_start,
+                                cycleEnd: item.cycle_end,
+                                cycleOverride: item,
+                              })
+                            }
+                            data-testid={`payroll-pdf-btn-${item.id}`}
+                            title="تحميل كشف الراتب والحضور PDF"
+                          >
+                            {pdfTargetKey === `row-${item.id}` ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <FileDown className="h-4 w-4" />
+                            )}
+                            PDF
                           </Button>
                           <Button
                             size="sm"
@@ -890,11 +959,33 @@ export default function Payroll() {
             )}
           </div>
 
-          <DialogFooter className="gap-2">
+          <DialogFooter className="flex-wrap gap-2">
             <Button variant="outline" onClick={() => setPayDialogOpen(false)} data-testid="pay-cancel-btn">
               {selectedCycle?.status === "paid" || selectedCycle?.status === "pending_receipt"
                 ? "إغلاق"
                 : "إلغاء"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!selectedCycle || pdfTargetKey !== null}
+              onClick={() =>
+                selectedCycle &&
+                void handleDownloadPdf(`pay-${payEmployeeId}-${selectedCycle.cycle_start}`, {
+                  employeeId: payEmployeeId,
+                  cycleStart: selectedCycle.cycle_start,
+                  cycleEnd: selectedCycle.cycle_end,
+                  cycleOverride: selectedCycle,
+                })
+              }
+              data-testid="pay-pdf-btn"
+            >
+              {pdfTargetKey === `pay-${payEmployeeId}-${selectedCycle?.cycle_start ?? ""}` ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <FileDown className="h-4 w-4" />
+              )}
+              تحميل كشف PDF
             </Button>
             <Button
               onClick={() =>
@@ -1013,6 +1104,29 @@ export default function Payroll() {
                       {cycle.status === "paid" && (
                         <span>أُرشف {formatNumber(cycle.archived_days)} يوم حضور</span>
                       )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="ms-auto h-7 px-2.5 text-[11px]"
+                        disabled={pdfTargetKey !== null}
+                        onClick={() =>
+                          void handleDownloadPdf(`history-${historyEmployeeId}-${cycle.cycle_start}`, {
+                            employeeId: historyEmployeeId,
+                            cycleStart: cycle.cycle_start,
+                            cycleEnd: cycle.cycle_end,
+                            cycleOverride: cycle,
+                          })
+                        }
+                        data-testid={`history-cycle-pdf-btn-${cycle.cycle_start}`}
+                      >
+                        {pdfTargetKey === `history-${historyEmployeeId}-${cycle.cycle_start}` ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <FileDown className="h-3.5 w-3.5" />
+                        )}
+                        تحميل PDF
+                      </Button>
                     </div>
                   </div>
                 ))}
@@ -1210,6 +1324,27 @@ export default function Payroll() {
                 >
                   <BadgeCheck className="h-4 w-4" />
                   اعتماد الدفع
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!activeDetailsItem.cycle_start || pdfTargetKey !== null}
+                  onClick={() =>
+                    void handleDownloadPdf(`details-${activeDetailsItem.id}`, {
+                      employeeId: activeDetailsItem.employee_id,
+                      cycleStart: activeDetailsItem.cycle_start,
+                      cycleEnd: activeDetailsItem.cycle_end,
+                      cycleOverride: activeDetailsItem,
+                    })
+                  }
+                  data-testid="payroll-details-pdf-btn"
+                >
+                  {pdfTargetKey === `details-${activeDetailsItem.id}` ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <FileDown className="h-4 w-4" />
+                  )}
+                  تحميل PDF
                 </Button>
                 <Button
                   size="sm"
