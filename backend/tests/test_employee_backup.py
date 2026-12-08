@@ -254,7 +254,11 @@ async def test_backup_routes_enforce_tenant_isolation_and_read_only(monkeypatch)
             },
         ]
     )
-    raw = SimpleNamespace(employees=employees_col, locations=locations_col, users=users_col)
+    class _MemDb(dict):
+        def __getattr__(self, item):
+            return self[item]
+
+    raw = _MemDb(employees=employees_col, locations=locations_col, users=users_col)
     scoped = TenantScopedDatabase(raw)
 
     monkeypatch.setattr(employees_router, "db", scoped)
