@@ -549,19 +549,19 @@ export default function Discipline() {
                     )}
                   </p>
                 </div>
-                <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3">
-                  <p className="text-[11px] text-rose-700">خصم التأخير</p>
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="text-[11px] text-slate-500">خصم التأخير</p>
                   <p
-                    className="mt-1 text-sm font-bold tabular-nums text-rose-800"
+                    className="mt-1 text-sm font-bold tabular-nums text-rose-700"
                     data-testid="discipline-details-late-deduction"
                   >
                     {activeDetailsRow.deduction > 0 ? formatIQD(activeDetailsRow.deduction) : "—"}
                   </p>
                 </div>
-                <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3">
-                  <p className="text-[11px] text-rose-700">خصم الغياب</p>
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="text-[11px] text-slate-500">خصم الغياب</p>
                   <p
-                    className="mt-1 text-sm font-bold tabular-nums text-rose-800"
+                    className="mt-1 text-sm font-bold tabular-nums text-rose-700"
                     data-testid="discipline-details-absence-deduction"
                   >
                     {activeDetailsRow.absence_deduction > 0

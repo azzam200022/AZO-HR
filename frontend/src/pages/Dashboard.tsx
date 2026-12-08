@@ -185,10 +185,10 @@ export default function Dashboard() {
                       {formatNumber(stats?.absent_employees_month ?? 0)} موظف
                     </p>
                   </div>
-                  <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3">
-                    <p className="text-[11px] text-rose-700">إجمالي خصم الغياب</p>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                    <p className="text-[11px] text-slate-500">إجمالي خصم الغياب</p>
                     <p
-                      className="mt-1 text-base font-bold tabular-nums text-rose-800"
+                      className="mt-1 text-base font-bold tabular-nums text-rose-700"
                       data-testid="dashboard-absence-deduction-month"
                     >
                       {formatIQD(stats?.absence_deduction_month ?? 0)}
