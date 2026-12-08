@@ -8,7 +8,7 @@
 - بعد نجاح إصدار tag، ينشر GitHub Release ملفي `azo-vX.aab` و`azo-vX.apk`. ارفع ملف AAB إلى Play Console، وليس APK.
 - أضف أسرار المستودع التالية من Settings → Secrets and variables → Actions: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. لا ترفع ملف keystore إلى المستودع.
 - لا تُستخدم أسرار التوقيع في تشغيلات Pull Request؛ يتحقق CI من إعداد release بمفتاح مؤقت خاص بالاختبار.
-- يُشتق `versionCode` من `GITHUB_RUN_ID % 2,000,000,000` ليكون موحّدًا بين جميع workflows وتحت حد Google Play؛ ويأخذ `versionName` اسم tag الإصدار.
+- يزداد `versionCode` و`versionName` بمقدار رقم واحد فقط (`+1`) عند كل إصدار على `main` استنادًا إلى تسلسل التغييرات على الفرع الرئيسي مع الحفاظ على التوافق مع إصدارات Google Play السابقة؛ وعند دفع tag بصيغة `v*` يأخذ `versionName` اسم tag الإصدار.
 - عنوان API الافتراضي هو خادم Render الحالي. لتغييره، أضف متغير Actions باسم `API_BASE_URL` بالقيمة الأساسية مثل `https://api.example.com` من دون `/api`.
 - لإرسال FCM، أضف سر Actions باسم `FIREBASE_GOOGLE_SERVICES_JSON`، واضبط `FIREBASE_SERVICE_ACCOUNT_JSON` كمتغير سري في بيئة الخادم. لا تحفظ أيًا منهما في Git.
 - تتبع موقع الخلفية اختياري ويبدأه الموظف أثناء بصمة دوام نشطة؛ يظهر إشعار Android دائم ويتوقف عند الانصراف أو نهاية الوردية أو إيقافه يدويًا.

@@ -18,6 +18,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -29,6 +31,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -81,6 +93,7 @@ jobs:
         working-directory: frontend
 
       - name: Configure Android version and signing
+        id: version
         run: python3 android-override/configure-gradle.py
         working-directory: frontend
 
@@ -123,7 +136,7 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: android-aab-${{ github.ref_name }}-${{ github.run_number }}
+          name: android-aab-${{ github.ref_name }}-${{ steps.version.outputs.release_number }}
           path: frontend/android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 30
