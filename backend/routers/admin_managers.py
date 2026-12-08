@@ -3,10 +3,14 @@
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from pymongo.errors import DuplicateKeyError
 
-from lib.auth import hash_password, manager_account_is_active, require_super_admin
+from lib.auth import MAIN_TENANT_ID, Principal, hash_password, manager_account_is_active, require_super_admin
+from lib.employee_backup import backup_http_response
 from lib.db import db, raw_db
 from models.auth import ManagerAccountCreate, ManagerAccountUpdate, ManagerAccountView
 
@@ -171,3 +175,84 @@ async def update_manager(manager_id: str, payload: ManagerAccountUpdate):
     fresh = await db.users.find_one({"id": manager_id})
     counts = await _employee_counts_by_tenant([tenant_id])
     return _to_view(fresh, counts.get(tenant_id, 0))
+
+
+
+async def _find_docs(collection, query: dict | None = None, limit: int = 10000) -> list[dict]:
+    cursor = collection.find(query or {})
+    if hasattr(cursor, "sort"):
+        cursor = cursor.sort("created_at", -1)
+    return await cursor.to_list(limit)
+
+
+@router.get("/employees-backup", response_class=Response)
+async def export_all_organizations_employees_backup(
+    format: Literal["xlsx", "csv", "json"] = Query(default="xlsx"),
+    principal: Principal = Depends(require_super_admin),
+):
+    """Super-admin read-only backup of employees across all organizations."""
+    accounts = await _find_docs(db.users, {"role": "manager"}, 2000)
+    tenants_by_id: dict[str, dict] = {}
+    for account in accounts:
+        tid = account.get("tenant_id") or (
+            MAIN_TENANT_ID if account.get("is_super_admin") else account.get("id", "")
+        )
+        if tid:
+            tenants_by_id[str(tid)] = {
+                "organization": account.get("organization")
+                or ("المساحة الرئيسية" if account.get("is_super_admin") else account.get("name", "")),
+                "name": account.get("name", ""),
+                "email": account.get("email", ""),
+            }
+    employees = await _find_docs(raw_db.employees, {}, 10000)
+    locations_col = getattr(raw_db, "locations", None)
+    locations = await _find_docs(locations_col, {}, 2000) if locations_col is not None else []
+    exported_by = (
+        f"{principal.name} ({principal.email})" if principal.email else principal.name or "المدير الرئيسي"
+    )
+    return backup_http_response(
+        employees=employees,
+        locations=locations,
+        file_format=format,
+        workspace_label="جميع المؤسسات والمساحات",
+        exported_by=exported_by,
+        filename_prefix="نسخة-احتياطية-شاملة-للموظفين",
+        ascii_prefix="azo-all-organizations-employees-backup",
+        tenants_by_id=tenants_by_id,
+        include_org_columns=True,
+    )
+
+
+@router.get("/{manager_id}/employees-backup", response_class=Response)
+async def export_manager_organization_employees_backup(
+    manager_id: str,
+    format: Literal["xlsx", "csv", "json"] = Query(default="xlsx"),
+    principal: Principal = Depends(require_super_admin),
+):
+    """Super-admin read-only backup of employees belonging to one organization manager."""
+    account = await db.users.find_one(
+        {"id": manager_id, "role": "manager", "is_super_admin": {"$ne": True}}
+    )
+    if not account:
+        raise HTTPException(status_code=404, detail="حساب المدير غير موجود")
+    tenant_id = str(account.get("tenant_id") or manager_id)
+    employees = await _find_docs(raw_db.employees, {"tenant_id": tenant_id}, 5000)
+    locations_col = getattr(raw_db, "locations", None)
+    locations = (
+        await _find_docs(locations_col, {"tenant_id": tenant_id}, 1000)
+        if locations_col is not None
+        else []
+    )
+    org_label = str(account.get("organization") or account.get("name") or tenant_id)
+    exported_by = (
+        f"{principal.name} ({principal.email})" if principal.email else principal.name or "المدير الرئيسي"
+    )
+    return backup_http_response(
+        employees=employees,
+        locations=locations,
+        file_format=format,
+        workspace_label=org_label,
+        exported_by=exported_by,
+        filename_prefix=f"نسخة-احتياطية-{org_label}",
+        ascii_prefix=f"azo-employees-backup-{manager_id[:8]}",
+    )

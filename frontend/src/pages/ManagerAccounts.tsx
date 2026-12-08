@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CalendarClock, CirclePause, CirclePlay, Pencil, Plus, ShieldCheck, Users } from "lucide-react";
+import { CalendarClock, CirclePause, CirclePlay, Download, Loader2, Pencil, Plus, ShieldCheck, Users } from "lucide-react";
 import { apiGet, apiPatch, apiPost } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import type { EmployeeBackupScope } from "@/lib/employee-backup";
 import { errorText, formatNumber } from "@/lib/format";
 import type { ManagerAccount } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -70,6 +72,8 @@ function inputDate(value: string | null) {
 
 export default function ManagerAccounts() {
   const queryClient = useQueryClient();
+  const { role, session } = useAuth();
+  const canExportBackup = role === "manager" && Boolean(session?.is_super_admin);
   const { data: managers = [], isLoading } = useQuery({
     queryKey: ["admin-managers"],
     queryFn: () => apiGet<ManagerAccount[]>("/admin/managers"),
@@ -78,9 +82,28 @@ export default function ManagerAccounts() {
   const [editing, setEditing] = useState<ManagerAccount | null>(null);
   const [form, setForm] = useState<ManagerForm>(EMPTY_FORM);
   const [confirming, setConfirming] = useState<ManagerAccount | null>(null);
+  const [backupTarget, setBackupTarget] = useState<string | null>(null);
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ["admin-managers"] });
+  };
+
+  const handleExportBackup = async (targetKey: string, scope: EmployeeBackupScope) => {
+    if (!canExportBackup || backupTarget) return;
+    setBackupTarget(targetKey);
+    try {
+      const { exportEmployeesBackup } = await import("@/lib/employee-backup");
+      const res = await exportEmployeesBackup({ scope, format: "xlsx" });
+      if (res.outcome === "downloaded") {
+        toast.success(`تم تنزيل النسخة الاحتياطية (${res.filename})`);
+      } else if (res.outcome === "shared") {
+        toast.success("تم تجهيز النسخة الاحتياطية للمشاركة أو الحفظ");
+      }
+    } catch (error) {
+      toast.error(errorText(error));
+    } finally {
+      setBackupTarget(null);
+    }
   };
 
   const saveMutation = useMutation({
@@ -173,10 +196,28 @@ export default function ManagerAccounts() {
         title="إدارة حسابات المدراء"
         description="أنشئ حساباً مستقلاً لكل جهة، وحدد فترة التفعيل وأوقف الوصول عند الحاجة."
         action={
-          <Button onClick={openCreate} data-testid="add-manager-btn">
-            <Plus className="h-4 w-4" />
-            إضافة مدير
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {canExportBackup && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={backupTarget !== null || isLoading}
+                onClick={() => void handleExportBackup("all", "all-organizations")}
+                data-testid="export-all-organizations-backup-btn"
+              >
+                {backupTarget === "all" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="h-4 w-4" />
+                )}
+                تصدير نسخة احتياطية شاملة
+              </Button>
+            )}
+            <Button onClick={openCreate} data-testid="add-manager-btn">
+              <Plus className="h-4 w-4" />
+              إضافة مدير
+            </Button>
+          </div>
         }
       />
 
@@ -276,7 +317,28 @@ export default function ManagerAccounts() {
                     {manager.phone && <span dir="ltr">{manager.phone}</span>}
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {canExportBackup && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={backupTarget !== null}
+                      onClick={() =>
+                        void handleExportBackup(`mgr-${manager.id}`, {
+                          managerId: manager.id,
+                          organizationLabel: manager.organization || manager.name,
+                        })
+                      }
+                      data-testid={`export-manager-backup-${manager.id}`}
+                    >
+                      {backupTarget === `mgr-${manager.id}` ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Download className="h-4 w-4" />
+                      )}
+                      نسخة احتياطية
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     variant="outline"
