@@ -1,3 +1,5 @@
+import { parseContentDispositionFilename } from "@/lib/file-download";
+
 // Typed fetch layer over the FastAPI backend. Base is the relative "/api" prefix so the
 // same code works in dev (Vite proxies /api → :8001) and behind a single origin in prod.
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
@@ -54,3 +56,24 @@ export const apiPut = <T>(path: string, body?: JsonBody) => request<T>("PUT", pa
 export const apiPatch = <T>(path: string, body?: JsonBody) =>
   request<T>("PATCH", path, body ?? null);
 export const apiDelete = <T>(path: string) => request<T>("DELETE", path);
+
+
+export async function apiGetBytes(
+  path: string,
+): Promise<{ bytes: Uint8Array; filename: string | null; contentType: string | null }> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: "GET",
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    throw new ApiError(res.status, errBody);
+  }
+  const buffer = await res.arrayBuffer();
+  return {
+    bytes: new Uint8Array(buffer),
+    filename: parseContentDispositionFilename(res.headers.get("content-disposition")),
+    contentType: res.headers.get("content-type"),
+  };
+}

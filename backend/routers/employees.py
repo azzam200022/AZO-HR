@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pymongo.errors import DuplicateKeyError
 
@@ -7,7 +9,8 @@ from lib.cycle import CyclePeriod, cycle_label, employee_pay_cycles
 from lib.auth import Principal, hash_password, new_access_code, require_manager
 from lib.account_deletion import delete_employee_data
 from lib.dates import aware, today_iso
-from lib.db import db
+from lib.db import db, raw_db
+from lib.employee_backup import backup_http_response
 from lib.employee_photo import employee_photo_response
 from lib.reports import build_report
 from models.auth import AccessCodeResult, SetPasswordPayload
@@ -37,6 +40,32 @@ async def list_employees(status: str | None = None):
     query = {"status": status} if status else {}
     docs = await db.employees.find(query).sort("created_at", -1).to_list(1000)
     return [_to_model(d) for d in docs]
+
+
+@router.get("/backup", response_class=Response)
+async def export_employees_backup(
+    format: Literal["xlsx", "csv", "json"] = Query(default="xlsx"),
+    principal: Principal = Depends(require_manager),
+):
+    """Read-only export of all workspace employees and work locations for managers."""
+    employees = await db.employees.find().sort("created_at", -1).to_list(5000)
+    locations = await db.locations.find().sort("created_at", -1).to_list(1000)
+    workspace_label = "المساحة الرئيسية" if principal.is_super_admin else (principal.name or "المؤسسة")
+    users_col = getattr(raw_db, "users", None)
+    if users_col is not None and principal.user_id:
+        account = await users_col.find_one({"id": principal.user_id})
+        if account and account.get("organization"):
+            workspace_label = str(account["organization"])
+    exported_by = (
+        f"{principal.name} ({principal.email})" if principal.email else principal.name or "المدير"
+    )
+    return backup_http_response(
+        employees=employees,
+        locations=locations,
+        file_format=format,
+        workspace_label=workspace_label,
+        exported_by=exported_by,
+    )
 
 
 @router.get("/{employee_id}", response_model=Employee)
