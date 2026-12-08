@@ -45,11 +45,11 @@ class _MemCollection:
                 return False
         return True
 
-    async def find_one(self, query=None, *args, **kwargs):
-        return next((dict(d) for d in self.docs if self._matches(d, query or {})), None)
+    async def find_one(self, filter=None, *args, **kwargs):
+        return next((dict(d) for d in self.docs if self._matches(d, filter or {})), None)
 
-    def find(self, query=None, *args, **kwargs):
-        found = [dict(d) for d in self.docs if self._matches(d, query or {})]
+    def find(self, filter=None, *args, **kwargs):
+        found = [dict(d) for d in self.docs if self._matches(d, filter or {})]
 
         class _Cursor:
             def sort(self, _k, _d):
