@@ -187,6 +187,8 @@ html.dark [class~="bg-teal-50/70"] {
 }
 
 html.dark [class~="bg-emerald-50"],
+html.dark [class~="bg-emerald-50/60"],
+html.dark [class~="bg-emerald-50/20"],
 html.dark [class~="bg-emerald-100"],
 html.dark [class~="bg-indigo-100"] {
   background-color: color-mix(in srgb, #10b981 18%, var(--card));
@@ -194,11 +196,13 @@ html.dark [class~="bg-indigo-100"] {
 
 html.dark [class~="bg-amber-50"],
 html.dark [class~="bg-amber-100"],
-html.dark [class~="bg-amber-50/60"] {
+html.dark [class~="bg-amber-50/60"],
+html.dark [class~="bg-amber-50/70"] {
   background-color: color-mix(in srgb, #f59e0b 18%, var(--card));
 }
 
 html.dark [class~="bg-rose-50"],
+html.dark [class~="bg-rose-50/70"],
 html.dark [class~="bg-rose-100"],
 html.dark [class~="bg-red-100"] {
   background-color: color-mix(in srgb, #f43f5e 18%, var(--card));
@@ -268,6 +272,20 @@ html.dark [class~="border-teal-100"],
 html.dark [class~="border-teal-200"],
 html.dark [class~="border-teal-300"] {
   border-color: color-mix(in srgb, #14b8a6 35%, var(--border));
+}
+
+html.dark [class~="border-emerald-200"],
+html.dark [class~="border-emerald-200/80"] {
+  border-color: color-mix(in srgb, #10b981 35%, var(--border));
+}
+
+html.dark [class~="border-amber-100"],
+html.dark [class~="border-amber-200"] {
+  border-color: color-mix(in srgb, #f59e0b 35%, var(--border));
+}
+
+html.dark [class~="border-rose-200"] {
+  border-color: color-mix(in srgb, #f43f5e 35%, var(--border));
 }
 
 /* Never display native browser or WebView play button overlays on the startup intro video. */
