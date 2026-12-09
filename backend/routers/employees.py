@@ -42,14 +42,29 @@ async def list_employees(status: str | None = None):
     return [_to_model(d) for d in docs]
 
 
+async def _find_optional_backup_docs(name: str, limit: int = 50000) -> list[dict]:
+    try:
+        collection = getattr(db, name, None)
+    except KeyError:
+        return []
+    if collection is None:
+        return []
+    return await collection.find({}).to_list(limit)
+
+
 @router.get("/backup", response_class=Response)
 async def export_employees_backup(
     format: Literal["xlsx", "csv", "json"] = Query(default="xlsx"),
     principal: Principal = Depends(require_manager),
 ):
-    """Read-only export of all workspace employees and work locations for managers."""
-    employees = await db.employees.find().sort("created_at", -1).to_list(5000)
-    locations = await db.locations.find().sort("created_at", -1).to_list(1000)
+    """Read-only export of workspace employees, payroll adjustments, attendance, leaves, and locations."""
+    employees = await db.employees.find({}).sort("created_at", -1).to_list(5000)
+    locations = await db.locations.find({}).sort("created_at", -1).to_list(1000)
+    adjustments = await _find_optional_backup_docs("adjustments", 20000)
+    attendance = await _find_optional_backup_docs("attendance", 50000)
+    attendance_archive = await _find_optional_backup_docs("attendance_archive", 50000)
+    leaves = await _find_optional_backup_docs("leaves", 10000)
+    payroll_items = await _find_optional_backup_docs("payroll", 20000)
     workspace_label = "المساحة الرئيسية" if principal.is_super_admin else (principal.name or "المؤسسة")
     users_col = getattr(raw_db, "users", None)
     if users_col is not None and principal.user_id:
@@ -62,6 +77,11 @@ async def export_employees_backup(
     return backup_http_response(
         employees=employees,
         locations=locations,
+        adjustments=adjustments,
+        attendance=attendance,
+        attendance_archive=attendance_archive,
+        leaves=leaves,
+        payroll_items=payroll_items,
         file_format=format,
         workspace_label=workspace_label,
         exported_by=exported_by,

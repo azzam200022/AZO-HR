@@ -185,12 +185,24 @@ async def _find_docs(collection, query: dict | None = None, limit: int = 10000) 
     return await cursor.to_list(limit)
 
 
+async def _find_optional_raw_docs(
+    name: str, query: dict | None = None, limit: int = 50000
+) -> list[dict]:
+    try:
+        collection = getattr(raw_db, name, None)
+    except KeyError:
+        return []
+    if collection is None:
+        return []
+    return await collection.find(query or {}).to_list(limit)
+
+
 @router.get("/employees-backup", response_class=Response)
 async def export_all_organizations_employees_backup(
     format: Literal["xlsx", "csv", "json"] = Query(default="xlsx"),
     principal: Principal = Depends(require_super_admin),
 ):
-    """Super-admin read-only backup of employees across all organizations."""
+    """Super-admin read-only backup of employees, payroll adjustments, attendance, and leaves across all organizations."""
     accounts = await _find_docs(db.users, {"role": "manager"}, 2000)
     tenants_by_id: dict[str, dict] = {}
     for account in accounts:
@@ -205,14 +217,23 @@ async def export_all_organizations_employees_backup(
                 "email": account.get("email", ""),
             }
     employees = await _find_docs(raw_db.employees, {}, 10000)
-    locations_col = getattr(raw_db, "locations", None)
-    locations = await _find_docs(locations_col, {}, 2000) if locations_col is not None else []
+    locations = await _find_optional_raw_docs("locations", {}, 2000)
+    adjustments = await _find_optional_raw_docs("adjustments", {}, 50000)
+    attendance = await _find_optional_raw_docs("attendance", {}, 100000)
+    attendance_archive = await _find_optional_raw_docs("attendance_archive", {}, 100000)
+    leaves = await _find_optional_raw_docs("leaves", {}, 25000)
+    payroll_items = await _find_optional_raw_docs("payroll", {}, 50000)
     exported_by = (
         f"{principal.name} ({principal.email})" if principal.email else principal.name or "المدير الرئيسي"
     )
     return backup_http_response(
         employees=employees,
         locations=locations,
+        adjustments=adjustments,
+        attendance=attendance,
+        attendance_archive=attendance_archive,
+        leaves=leaves,
+        payroll_items=payroll_items,
         file_format=format,
         workspace_label="جميع المؤسسات والمساحات",
         exported_by=exported_by,
@@ -229,20 +250,21 @@ async def export_manager_organization_employees_backup(
     format: Literal["xlsx", "csv", "json"] = Query(default="xlsx"),
     principal: Principal = Depends(require_super_admin),
 ):
-    """Super-admin read-only backup of employees belonging to one organization manager."""
+    """Super-admin read-only backup of employees, payroll adjustments, attendance, and leaves belonging to one organization manager."""
     account = await db.users.find_one(
         {"id": manager_id, "role": "manager", "is_super_admin": {"$ne": True}}
     )
     if not account:
         raise HTTPException(status_code=404, detail="حساب المدير غير موجود")
     tenant_id = str(account.get("tenant_id") or manager_id)
-    employees = await _find_docs(raw_db.employees, {"tenant_id": tenant_id}, 5000)
-    locations_col = getattr(raw_db, "locations", None)
-    locations = (
-        await _find_docs(locations_col, {"tenant_id": tenant_id}, 1000)
-        if locations_col is not None
-        else []
-    )
+    tenant_query = {"tenant_id": tenant_id}
+    employees = await _find_docs(raw_db.employees, tenant_query, 5000)
+    locations = await _find_optional_raw_docs("locations", tenant_query, 1000)
+    adjustments = await _find_optional_raw_docs("adjustments", tenant_query, 20000)
+    attendance = await _find_optional_raw_docs("attendance", tenant_query, 50000)
+    attendance_archive = await _find_optional_raw_docs("attendance_archive", tenant_query, 50000)
+    leaves = await _find_optional_raw_docs("leaves", tenant_query, 10000)
+    payroll_items = await _find_optional_raw_docs("payroll", tenant_query, 20000)
     org_label = str(account.get("organization") or account.get("name") or tenant_id)
     exported_by = (
         f"{principal.name} ({principal.email})" if principal.email else principal.name or "المدير الرئيسي"
@@ -250,6 +272,11 @@ async def export_manager_organization_employees_backup(
     return backup_http_response(
         employees=employees,
         locations=locations,
+        adjustments=adjustments,
+        attendance=attendance,
+        attendance_archive=attendance_archive,
+        leaves=leaves,
+        payroll_items=payroll_items,
         file_format=format,
         workspace_label=org_label,
         exported_by=exported_by,
