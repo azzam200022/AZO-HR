@@ -6,7 +6,7 @@ import { Clock, Copy, Download, FileDown, FileText, KeyRound, Loader2, MapPin, P
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut, getApiOrigin } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { preparePhotoData } from "@/lib/photo-upload";
-import { currentMonthStr, errorText, fmtDate, formatIQD, shiftLabel, todayStr } from "@/lib/format";
+import { errorText, fmtDate, formatIQD, shiftLabel, todayStr } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { DEFAULT_WORK_DAYS, WORK_DAYS, workDaysLabel } from "@/lib/work-days";
 import { resolveActiveCycleSelection, type CycleMode } from "@/lib/employee-cycles";
@@ -112,18 +112,15 @@ export default function Employees() {
   const [form, setForm] = useState<EmployeeForm>(EMPTY_FORM);
   const [deleting, setDeleting] = useState<Employee | null>(null);
   const [reportFor, setReportFor] = useState<Employee | null>(null);
-  const [reportMonth, setReportMonth] = useState(currentMonthStr());
   const [selectedAdjustmentsCycle, setSelectedAdjustmentsCycle] =
     useState<CycleMode>("current");
   const [selectedPreviousStart, setSelectedPreviousStart] = useState("");
+  const [selectedAttendanceCycle, setSelectedAttendanceCycle] =
+    useState<CycleMode>("current");
+  const [selectedAttendancePreviousStart, setSelectedAttendancePreviousStart] = useState("");
   const [pdfDownloading, setPdfDownloading] = useState(false);
   const [backupExporting, setBackupExporting] = useState(false);
 
-  const reportQuery = useQuery({
-    queryKey: ["employee-report", reportFor?.id, reportMonth],
-    queryFn: () => apiGet<EmployeeReport>(`/employees/${reportFor!.id}/report?month=${reportMonth}`),
-    enabled: !!reportFor,
-  });
   const employeeCyclesQuery = useQuery({
     queryKey: ["employee-cycles", reportFor?.id],
     queryFn: () =>
@@ -137,6 +134,37 @@ export default function Employees() {
     selectedAdjustmentsCycle,
     selectedPreviousStart,
   );
+  const attendanceSelection = resolveActiveCycleSelection(
+    employeeCyclesQuery.data,
+    selectedAttendanceCycle,
+    selectedAttendancePreviousStart,
+  );
+  const currentReportQuery = useQuery({
+    queryKey: ["employee-report", reportFor?.id, "cycle", "current"],
+    queryFn: () =>
+      apiGet<EmployeeReport>(`/employees/${encodeURIComponent(reportFor!.id)}/report?cycle=current`),
+    enabled: !!reportFor,
+  });
+  const previousReportQuery = useQuery({
+    queryKey: [
+      "employee-report",
+      reportFor?.id,
+      "cycle_start",
+      attendanceSelection.selectedPreviousCycle?.cycle_start ?? "",
+    ],
+    queryFn: () =>
+      apiGet<EmployeeReport>(
+        `/employees/${encodeURIComponent(reportFor!.id)}/report?cycle_start=${encodeURIComponent(attendanceSelection.selectedPreviousCycle!.cycle_start)}`,
+      ),
+    enabled:
+      Boolean(reportFor) &&
+      attendanceSelection.activeMode === "previous" &&
+      Boolean(attendanceSelection.selectedPreviousCycle?.cycle_start),
+  });
+  const activeAttendanceReport =
+    attendanceSelection.activeMode === "previous"
+      ? previousReportQuery.data?.attendance
+      : currentReportQuery.data?.attendance;
   const activeAdjustmentsCycle = adjustmentsSelection.activeCycle;
   const adjustmentsPath =
     reportFor && activeAdjustmentsCycle?.cycle_start && activeAdjustmentsCycle.cycle_end
@@ -241,14 +269,14 @@ export default function Employees() {
   };
 
   const downloadReportPdf = async () => {
-    if (!reportFor || !reportQuery.data?.attendance.cycle_start || pdfDownloading) return;
+    if (!reportFor || !activeAttendanceReport?.cycle_start || pdfDownloading) return;
     setPdfDownloading(true);
     try {
       const { downloadEmployeePayrollPdf } = await import("@/lib/payroll-pdf");
       const res = await downloadEmployeePayrollPdf({
         employeeId: reportFor.id,
-        cycleStart: reportQuery.data.attendance.cycle_start,
-        cycleEnd: reportQuery.data.attendance.cycle_end,
+        cycleStart: activeAttendanceReport.cycle_start,
+        cycleEnd: activeAttendanceReport.cycle_end,
       });
       if (res.outcome === "downloaded") {
         toast.success(`تم تحميل كشف الراتب والحضور PDF (${res.filename})`);
@@ -272,6 +300,14 @@ export default function Employees() {
       }),
     [employees, search, statusFilter],
   );
+
+  const openDetails = (emp: Employee) => {
+    setSelectedAdjustmentsCycle("current");
+    setSelectedPreviousStart("");
+    setSelectedAttendanceCycle("current");
+    setSelectedAttendancePreviousStart("");
+    setReportFor(emp);
+  };
 
   const openAdd = () => {
     setEditing(null);
@@ -418,11 +454,7 @@ export default function Employees() {
                 key={emp.id}
                 type="button"
                 className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-start shadow-xs transition hover:border-teal-200 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2"
-                onClick={() => {
-                  setReportMonth(currentMonthStr());
-                  setSelectedAdjustmentsCycle("current");
-                  setReportFor(emp);
-                }}
+                onClick={() => openDetails(emp)}
                 aria-label={`عرض تفاصيل الموظف ${emp.name}`}
                 data-testid={`employee-card-${emp.id}`}
               >
@@ -569,13 +601,9 @@ export default function Employees() {
                       <Button
                         size="icon-sm"
                         variant="ghost"
-                        onClick={() => {
-                          setReportMonth(currentMonthStr());
-                          setSelectedAdjustmentsCycle("current");
-                          setReportFor(emp);
-                        }}
+                        onClick={() => openDetails(emp)}
                         data-testid={`employee-report-btn-${emp.id}`}
-                        title="التقرير الشهري والملف الشخصي"
+                        title="الملف الشخصي وتقرير الدورات"
                       >
                         <FileText className="h-4 w-4" />
                       </Button>
@@ -933,7 +961,7 @@ export default function Employees() {
         <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl overflow-y-auto overscroll-y-contain sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>
-              {reportFor ? `ملف الموظف: ${reportFor.name}` : "الملف الشخصي والتقرير الشهري"}
+              {reportFor ? `ملف الموظف: ${reportFor.name}` : "الملف الشخصي وتقرير الدورات"}
             </DialogTitle>
             <DialogDescription>
               بيانات الموظف وملخص الحضور والإجازات والحوافز والخصومات.
@@ -1035,7 +1063,7 @@ export default function Employees() {
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={!reportQuery.data?.attendance.cycle_start || pdfDownloading}
+                  disabled={!activeAttendanceReport?.cycle_start || pdfDownloading}
                   onClick={() => void downloadReportPdf()}
                   data-testid={`download-employee-pdf-${reportFor.id}`}
                 >
@@ -1077,10 +1105,23 @@ export default function Employees() {
             </section>
           )}
           <EmployeeReportPanel
-            report={reportQuery.data}
-            isLoading={reportQuery.isLoading || employeeCyclesQuery.isLoading}
-            month={reportMonth}
-            onMonthChange={setReportMonth}
+            report={currentReportQuery.data}
+            attendanceReport={
+              attendanceSelection.activeMode === "previous"
+                ? previousReportQuery.data?.attendance
+                : undefined
+            }
+            isLoading={
+              currentReportQuery.isLoading ||
+              employeeCyclesQuery.isLoading ||
+              (attendanceSelection.activeMode === "previous" && previousReportQuery.isLoading)
+            }
+            showMonthPicker={false}
+            reportLabel={
+              attendanceSelection.activeMode === "current"
+                ? "تقرير حضور الدورة الحالية"
+                : "تقرير حضور دورات الموظف السابقة"
+            }
             adjustmentsPath={adjustmentsPath}
             adjustmentsCycleSelector={
               <div className="mb-2 space-y-1">
@@ -1103,6 +1144,36 @@ export default function Employees() {
                 {employeeCyclesQuery.isSuccess && !adjustmentsSelection.hasPreviousCycles && (
                   <p className="text-[11px] text-slate-500">
                     لا توجد دورات سابقة لهذا الموظف.
+                  </p>
+                )}
+              </div>
+            }
+            attendanceCycleSelector={
+              <div className="mb-2 space-y-1">
+                <CycleSwitcher
+                  cycles={employeeCyclesQuery.data}
+                  mode={selectedAttendanceCycle}
+                  selectedPreviousStart={selectedAttendancePreviousStart}
+                  onModeChange={setSelectedAttendanceCycle}
+                  onPreviousCycleChange={setSelectedAttendancePreviousStart}
+                  isLoading={employeeCyclesQuery.isLoading}
+                  hasError={employeeCyclesQuery.isError}
+                  label="دورة الحضور"
+                  testidPrefix="manager-attendance"
+                />
+                {employeeCyclesQuery.isError && (
+                  <p className="text-[11px] text-rose-700">
+                    تعذّر تحميل بيانات الدورات. تحقق من الاتصال ثم أعد المحاولة.
+                  </p>
+                )}
+                {employeeCyclesQuery.isSuccess && !attendanceSelection.hasPreviousCycles && (
+                  <p className="text-[11px] text-slate-500">
+                    لا توجد دورات سابقة لهذا الموظف.
+                  </p>
+                )}
+                {attendanceSelection.activeMode === "previous" && previousReportQuery.isError && (
+                  <p className="text-[11px] text-rose-700">
+                    تعذّر تحميل تقرير الدورة المحددة. تحقق من الاتصال ثم أعد المحاولة.
                   </p>
                 )}
               </div>

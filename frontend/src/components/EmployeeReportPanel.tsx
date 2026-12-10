@@ -256,12 +256,12 @@ export default function EmployeeReportPanel({
           <CalendarCheck className="h-3.5 w-3.5 text-teal-600" />
           أيام الدوام: {workDaysLabel(employee.work_days)}
         </p>
-        {attendance.cycle_start && (
+        {selectedAttendanceReport.cycle_start && (
           <p className="flex items-center gap-1.5" data-testid="report-cycle-range">
             <CalendarRange className="h-3.5 w-3.5 text-slate-400" />
             دورة التقرير:{" "}
             <span dir="ltr" className="tabular-nums">
-              {fmtDate(attendance.cycle_start)} ← {fmtDate(attendance.cycle_end)}
+              {fmtDate(selectedAttendanceReport.cycle_start)} ← {fmtDate(selectedAttendanceReport.cycle_end)}
             </span>
           </p>
         )}
