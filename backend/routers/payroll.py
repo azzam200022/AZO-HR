@@ -54,7 +54,10 @@ async def _notify_payroll_pending_receipt(employee: dict, fresh: dict) -> None:
 
 
 def _to_view_model(doc: dict) -> PayrollItemView:
-    doc["created_at"] = aware(doc.get("created_at"))
+    if doc.get("created_at") is not None:
+        doc["created_at"] = aware(doc["created_at"])
+    else:
+        doc.pop("created_at", None)
     for field in ("payment_approved_at", "paid_at", "received_at"):
         if doc.get(field) is not None:
             doc[field] = aware(doc[field])
