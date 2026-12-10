@@ -85,8 +85,8 @@ def _sample_employees():
             "access_code": "MW-4821",
             "can_login": True,
             "status": "active",
-            "hire_date": "2026-12-01",
-            "payroll_cycle_start": "2026-12-01",
+            "hire_date": "2025-02-01",
+            "payroll_cycle_start": "2026-11-01",
             "monthly_leave_quota": 2,
             "password_hash": "SECRET_HASH_MUST_NOT_APPEAR",
             "photo_data": "data:image/png;base64,HUGEBASESECRET",
@@ -138,23 +138,9 @@ def _sample_locations():
 
 
 def _sample_hr_history():
-    # Reference export date in tests: 2026-12-08 (Tuesday)
-    # emp-1 cycle: 2026-12-01..2026-12-31, work_days: [5, 6, 0, 1, 2, 3] (Fri=4 is holiday: 2026-12-04)
-    # Schedule between Dec 1 and Dec 8:
-    #   Dec 1 (Tue): present (09:00 -> 16:30, 30 min late, 10 min away)
-    #   Dec 2 (Wed): present (08:30 -> 16:30, 0 min late, 0 min away)
-    #   Dec 3 (Thu): approved leave
-    #   Dec 4 (Fri): holiday (unscheduled weekday)
-    #   Dec 5 (Sat): absent (no punch, shift ended)
-    #   Dec 6 (Sun): present (08:35 -> 16:30, within 15m grace -> 0 late)
-    #   Dec 7 (Mon): absent (no punch, shift ended)
-    #   Dec 8 (Tue): 10:00 UTC = 13:00 Baghdad (shift ends 16:30 -> not absent yet)
-    # Totals for emp-1 current cycle:
-    #   days_present = 3, days_absent = 2, late_days = 1
-    #   late_minutes = 30, away_minutes = 10 -> billable 40 min
-    #   minute_rate(900000, 08:30, 16:30) = (900000 / 30) / 480 = 62.5 IQD/min
-    #   late_deduction = round(62.5 * 40, 2) = 2500.0
-    #   absence_deduction(900000, 2) = 60000.0
+    # Reference export date in tests: 2026-12-08 10:00 UTC = 2026-12-08 13:00 Baghdad
+    # emp-1 current cycle: 2026-12-01..2026-12-31
+    # emp-1 previous cycle: 2026-11-01..2026-11-30
     adjustments = [
         {
             "id": "adj-1",
@@ -181,6 +167,19 @@ def _sample_hr_history():
             "cycle_start": "2026-12-01",
             "cycle_end": "2026-12-31",
             "settled": False,
+        },
+        {
+            "id": "adj-prev-1",
+            "tenant_id": "tenant-a",
+            "employee_id": "emp-1",
+            "employee_name": "سارة محمد علي",
+            "kind": "bonus",
+            "amount": 30000,
+            "reason": "حافز الشهر الماضي",
+            "date": "2026-11-20",
+            "cycle_start": "2026-11-01",
+            "cycle_end": "2026-11-30",
+            "settled": True,
         },
         {
             "id": "adj-3",
@@ -309,13 +308,22 @@ def _sample_hr_history():
     }
 
 
+def _sheet_rows(ws):
+    headers = [ws.cell(row=3, column=i).value for i in range(1, ws.max_column + 1)]
+    rows = [
+        {headers[c - 1]: ws.cell(row=r, column=c).value for c in range(1, len(headers) + 1)}
+        for r in range(4, ws.max_row + 1)
+    ]
+    return headers, rows
+
+
 def test_format_work_days_ar():
     assert format_work_days_ar(None) == "كل أيام الأسبوع"
     assert format_work_days_ar([0, 1, 2, 3, 4, 5, 6]) == "كل أيام الأسبوع"
     assert format_work_days_ar([5, 6, 0]) == "السبت، الأحد، الاثنين"
 
 
-def test_build_xlsx_backup_contains_all_arabic_fields_payroll_attendance_and_rtl_sheets():
+def test_build_xlsx_backup_contains_last_two_cycles_export_date_and_rtl_sheets():
     employees = [_sample_employees()[0]]
     locations = [_sample_locations()[0]]
     hr = _sample_hr_history()
@@ -343,10 +351,18 @@ def test_build_xlsx_backup_contains_all_arabic_fields_payroll_attendance_and_rtl
         "ملخص النسخة الاحتياطية",
     ]
 
+    # Export date must appear prominently at the top of every data sheet
+    for sheet_name in wb.sheetnames[:-1]:
+        ws = wb[sheet_name]
+        assert ws.views.sheetView[0].rightToLeft is True
+        meta_banner = str(ws.cell(row=2, column=1).value or "")
+        assert "2026-12-08 13:00" in meta_banner
+        assert "2026-12-08" in meta_banner
+
     ws_emp = wb["بيانات الموظفين"]
-    assert ws_emp.views.sheetView[0].rightToLeft is True
-    headers = [ws_emp.cell(row=1, column=i).value for i in range(1, ws_emp.max_column + 1)]
+    headers, emp_rows = _sheet_rows(ws_emp)
     for col in (
+        "تاريخ التصدير",
         "الاسم الكامل",
         "المسمى الوظيفي",
         "الراتب الأساسي (د.ع)",
@@ -361,16 +377,19 @@ def test_build_xlsx_backup_contains_all_arabic_fields_payroll_attendance_and_rtl
         "خصم التأخير وخارج الموقع (د.ع)",
         "خصم الغياب (د.ع)",
         "صافي الدورة (د.ع)",
+        "الدورة السابقة",
+        "حالة راتب الدورة السابقة",
+        "حوافز الدورة السابقة (د.ع)",
+        "خصومات الدورة السابقة الإدارية (د.ع)",
+        "صافي الدورة السابقة (د.ع)",
         "أيام الدوام",
         "موقع العمل",
         "رمز الدخول",
     ):
         assert col in headers
 
-    row_map = {
-        headers[i - 1]: ws_emp.cell(row=2, column=i).value
-        for i in range(1, len(headers) + 1)
-    }
+    row_map = emp_rows[0]
+    assert row_map["تاريخ التصدير"] == "2026-12-08 13:00"
     assert row_map["الاسم الكامل"] == "سارة محمد علي"
     assert row_map["المسمى الوظيفي"] == "محاسبة"
     assert row_map["الراتب الأساسي (د.ع)"] == 900000
@@ -385,62 +404,55 @@ def test_build_xlsx_backup_contains_all_arabic_fields_payroll_attendance_and_rtl
     assert row_map["الخصومات الإدارية (د.ع)"] == 15000
     assert row_map["خصم التأخير وخارج الموقع (د.ع)"] == 2500
     assert row_map["خصم الغياب (د.ع)"] == 60000
-    # 900000 + 150000 + 50000 - 15000 - 2500 - 60000 = 1022500
     assert row_map["صافي الدورة (د.ع)"] == 1022500
+    assert row_map["الدورة السابقة"] == "2026-11-01 ← 2026-11-30"
+    assert row_map["حالة راتب الدورة السابقة"] == "تم الدفع"
+    assert row_map["حوافز الدورة السابقة (د.ع)"] == 30000
+    assert row_map["خصومات الدورة السابقة الإدارية (د.ع)"] == 10000
+    assert row_map["صافي الدورة السابقة (د.ع)"] == 1034062.5
     assert row_map["موقع العمل"] == "مقر بغداد - المنصور"
     assert row_map["رمز الدخول"] == "MW-4821"
 
     ws_adj = wb["الحوافز والخصومات"]
-    assert ws_adj.views.sheetView[0].rightToLeft is True
-    adj_headers = [ws_adj.cell(row=1, column=i).value for i in range(1, ws_adj.max_column + 1)]
-    adj_rows = [
-        {adj_headers[c - 1]: ws_adj.cell(row=r, column=c).value for c in range(1, len(adj_headers) + 1)}
-        for r in range(2, ws_adj.max_row + 1)
-    ]
-    assert len(adj_rows) == 2
-    assert {r["النوع"]: r["المبلغ (د.ع)"] for r in adj_rows} == {"حافز": 50000, "خصم": 15000}
-    assert {r["السبب"] for r in adj_rows} == {"مكافأة التزام", "سلفة نقدية"}
+    _, adj_rows = _sheet_rows(ws_adj)
+    assert len(adj_rows) == 3
+    assert {r["السبب"] for r in adj_rows} == {"مكافأة التزام", "سلفة نقدية", "حافز الشهر الماضي"}
 
     ws_rep = wb["تقرير الحضور والدورات"]
-    assert ws_rep.views.sheetView[0].rightToLeft is True
-    rep_headers = [ws_rep.cell(row=1, column=i).value for i in range(1, ws_rep.max_column + 1)]
-    rep_rows = [
-        {rep_headers[c - 1]: ws_rep.cell(row=r, column=c).value for c in range(1, len(rep_headers) + 1)}
-        for r in range(2, ws_rep.max_row + 1)
-    ]
-    # Current cycle (2026-12-01..2026-12-31) + previous paid cycle (2026-11-01..2026-11-30)
+    _, rep_rows = _sheet_rows(ws_rep)
     assert len(rep_rows) == 2
-    paid_row = next(r for r in rep_rows if r["حالة الراتب"] == "تم الدفع")
+    assert [r["تصنيف الدورة"] for r in rep_rows] == ["الدورة الحالية", "الدورة السابقة"]
+    paid_row = rep_rows[1]
+    assert paid_row["بداية الدورة"] == "2026-11-01"
+    assert paid_row["نهاية الدورة"] == "2026-11-30"
+    assert paid_row["حالة الراتب"] == "تم الدفع"
     assert paid_row["الاستقطاعات الثابتة (د.ع)"] == 5000
     assert paid_row["الحوافز (د.ع)"] == 30000
     assert paid_row["خصم الغياب (د.ع)"] == 30000
     assert paid_row["الصافي (د.ع)"] == 1034062.5
 
     ws_daily = wb["سجل الحضور اليومي"]
-    assert ws_daily.views.sheetView[0].rightToLeft is True
-    daily_headers = [ws_daily.cell(row=1, column=i).value for i in range(1, ws_daily.max_column + 1)]
-    daily_rows = [
-        {daily_headers[c - 1]: ws_daily.cell(row=r, column=c).value for c in range(1, len(daily_headers) + 1)}
-        for r in range(2, ws_daily.max_row + 1)
-    ]
+    _, daily_rows = _sheet_rows(ws_daily)
     by_date = {r["التاريخ"]: r for r in daily_rows}
+    assert by_date["2026-12-01"]["تصنيف الدورة"] == "الدورة الحالية"
     assert by_date["2026-12-01"]["الحالة"] == "حاضر"
     assert by_date["2026-12-01"]["دقائق التأخير"] == 30
     assert by_date["2026-12-01"]["خارج الموقع (دقيقة)"] == 10
     assert by_date["2026-12-03"]["الحالة"] == "إجازة"
     assert by_date["2026-12-04"]["الحالة"] == "عطلة"
     assert by_date["2026-12-05"]["الحالة"] == "غائب"
+    assert by_date["2026-11-15"]["تصنيف الدورة"] == "الدورة السابقة"
     assert by_date["2026-11-15"]["نوع السجل"] == "مؤرشف"
 
     ws_lv = wb["الإجازات"]
-    assert ws_lv.views.sheetView[0].rightToLeft is True
-    assert ws_lv.cell(row=2, column=4).value == "2026-12-03"
-    assert ws_lv.cell(row=2, column=7).value == "مقبولة"
+    _, lv_rows = _sheet_rows(ws_lv)
+    assert lv_rows[0]["من تاريخ"] == "2026-12-03"
+    assert lv_rows[0]["الحالة"] == "مقبولة"
 
     ws_loc = wb["مواقع العمل"]
-    assert ws_loc.views.sheetView[0].rightToLeft is True
-    assert ws_loc.cell(row=2, column=2).value == "مقر بغداد - المنصور"
-    assert ws_loc.cell(row=2, column=6).value == 1
+    _, loc_rows = _sheet_rows(ws_loc)
+    assert loc_rows[0]["اسم الموقع"] == "مقر بغداد - المنصور"
+    assert loc_rows[0]["عدد الموظفين المربوطين"] == 1
 
     ws_sum = wb["ملخص النسخة الاحتياطية"]
     assert ws_sum.views.sheetView[0].rightToLeft is True
@@ -448,19 +460,58 @@ def test_build_xlsx_backup_contains_all_arabic_fields_payroll_attendance_and_rtl
         ws_sum.cell(row=r, column=1).value: ws_sum.cell(row=r, column=2).value
         for r in range(2, ws_sum.max_row + 1)
     }
+    assert summary_dict["تاريخ التصدير (توقيت بغداد)"] == "2026-12-08 13:00"
+    assert summary_dict["تاريخ الملف"] == "2026-12-08"
     assert summary_dict["الجهة / مساحة العمل"] == "شركة النور"
     assert summary_dict["إجمالي الموظفين"] == 1
     assert summary_dict["إجمالي الرواتب الأساسية (د.ع)"] == 900000
     assert summary_dict["إجمالي الحوافز للدورة الحالية (د.ع)"] == 50000
     assert summary_dict["إجمالي الخصومات الإدارية للدورة الحالية (د.ع)"] == 15000
-    assert summary_dict["إجمالي خصومات التأخير وخارج الموقع (د.ع)"] == 2500
-    assert summary_dict["إجمالي خصومات الغياب (د.ع)"] == 60000
+    assert summary_dict["إجمالي خصومات التأخير وخارج الموقع للدورة الحالية (د.ع)"] == 2500
+    assert summary_dict["إجمالي خصومات الغياب للدورة الحالية (د.ع)"] == 60000
     assert summary_dict["إجمالي صافي الرواتب للدورة الحالية (د.ع)"] == 1022500
-    assert summary_dict["عدد بنود الحوافز والخصومات"] == 2
+    assert summary_dict["إجمالي الحوافز للدورة السابقة (د.ع)"] == 30000
+    assert summary_dict["إجمالي صافي الرواتب للدورة السابقة (د.ع)"] == 1034062.5
+    assert summary_dict["عدد تقارير الحضور والدورات"] == 2
+    assert summary_dict["عدد بنود الحوافز والخصومات"] == 3
     assert summary_dict["عدد طلبات الإجازات"] == 1
 
 
-def test_build_csv_and_json_preserve_arabic_and_exclude_secrets():
+def test_backup_always_computes_last_two_cycles_even_without_saved_payroll():
+    employees = [_sample_employees()[0]]
+    locations = [_sample_locations()[0]]
+    hr = _sample_hr_history()
+    now = datetime(2026, 12, 8, 10, 0, tzinfo=timezone.utc)
+
+    raw = build_employees_backup_xlsx(
+        employees,
+        locations,
+        adjustments=[a for a in hr["adjustments"] if a["employee_id"] == "emp-1"],
+        attendance=[a for a in hr["attendance"] if a["employee_id"] == "emp-1"],
+        attendance_archive=hr["attendance_archive"],
+        leaves=[l for l in hr["leaves"] if l["employee_id"] == "emp-1"],
+        payroll_items=[],  # Previous cycle has NO saved payroll doc yet!
+        workspace_label="شركة النور",
+        exported_by="أحمد المدير",
+        now=now,
+    )
+    wb = load_workbook(io.BytesIO(raw))
+    _, rep_rows = _sheet_rows(wb["تقرير الحضور والدورات"])
+    assert len(rep_rows) == 2
+    assert [r["تصنيف الدورة"] for r in rep_rows] == ["الدورة الحالية", "الدورة السابقة"]
+    prev = rep_rows[1]
+    assert prev["بداية الدورة"] == "2026-11-01"
+    assert prev["نهاية الدورة"] == "2026-11-30"
+    assert prev["الحوافز (د.ع)"] == 30000
+    assert prev["أيام الحضور"] == 1
+    assert prev["أيام الغياب"] > 0
+
+    _, emp_rows = _sheet_rows(wb["بيانات الموظفين"])
+    assert emp_rows[0]["الدورة السابقة"] == "2026-11-01 ← 2026-11-30"
+    assert emp_rows[0]["حوافز الدورة السابقة (د.ع)"] == 30000
+
+
+def test_build_csv_and_json_preserve_arabic_dates_last_two_cycles_and_exclude_secrets():
     employees = _sample_employees()
     locations = _sample_locations()
     hr = _sample_hr_history()
@@ -478,6 +529,10 @@ def test_build_csv_and_json_preserve_arabic_and_exclude_secrets():
     )
     assert csv_bytes.startswith(b"\xef\xbb\xbf")
     csv_text = csv_bytes.decode("utf-8-sig")
+    assert "تاريخ التصدير" in csv_text
+    assert "2026-12-08 13:00" in csv_text
+    assert "الدورة السابقة" in csv_text
+    assert "2026-11-01 ← 2026-11-30" in csv_text
     assert "سارة محمد علي" in csv_text
     assert "MW-4821" in csv_text
     assert "الحوافز (د.ع)" in csv_text
@@ -500,15 +555,22 @@ def test_build_csv_and_json_preserve_arabic_and_exclude_secrets():
         now=now,
     )
     parsed = json.loads(json_bytes.decode("utf-8"))
+    assert parsed["exported_at"] == "2026-12-08 13:00"
+    assert parsed["exported_date"] == "2026-12-08"
+    assert parsed["summary"]["exported_date"] == "2026-12-08"
     assert parsed["summary"]["total_employees"] == 2
     assert parsed["summary"]["total_bonuses"] == 50000
+    assert parsed["summary"]["total_prev_bonuses"] == 30000
     assert parsed["summary"]["total_adjustment_deductions"] == 40000
+    assert parsed["employees"][0]["exported_date"] == "2026-12-08"
+    assert len(parsed["employees"][0]["last_two_cycles"]) == 2
     assert parsed["employees"][0]["location_name"] == "مقر بغداد - المنصور"
     assert parsed["employees"][0]["late_deduction"] == 2500
     assert parsed["employees"][0]["absence_deduction"] == 60000
-    assert len(parsed["adjustments"]) == 3
-    assert len(parsed["attendance_reports"]) >= 3
-    assert len(parsed["daily_attendance"]) >= 5
+    assert parsed["employees"][0]["prev_bonus_total"] == 30000
+    assert len(parsed["adjustments"]) == 4
+    assert len(parsed["attendance_reports"]) >= 4
+    assert len(parsed["daily_attendance"]) >= 10
     assert len(parsed["leaves"]) == 2
     assert "password_hash" not in parsed["employees"][0]
     assert "photo_data" not in parsed["employees"][0]
@@ -568,7 +630,6 @@ async def test_backup_routes_enforce_tenant_isolation_and_read_only(monkeypatch)
     monkeypatch.setattr(admin_managers_router, "db", scoped)
     monkeypatch.setattr(admin_managers_router, "raw_db", raw)
 
-    # Organization manager A gets ONLY tenant-a employees, adjustments, leaves & reports
     principal_a = Principal(
         role="manager",
         email="a@example.com",
@@ -582,12 +643,12 @@ async def test_backup_routes_enforce_tenant_isolation_and_read_only(monkeypatch)
     data_a = json.loads(resp_a.body.decode("utf-8"))
     assert len(data_a["employees"]) == 1
     assert data_a["employees"][0]["id"] == "emp-1"
+    assert len(data_a["employees"][0]["last_two_cycles"]) == 2
     assert data_a["workspace"] == "مؤسسة أ"
-    assert {adj["id"] for adj in data_a["adjustments"]} == {"adj-1", "adj-2"}
+    assert {adj["id"] for adj in data_a["adjustments"]} == {"adj-1", "adj-2", "adj-prev-1"}
     assert {lv["id"] for lv in data_a["leaves"]} == {"lv-1"}
     assert all(rep["employee_id"] == "emp-1" for rep in data_a["attendance_reports"])
 
-    # Primary super admin exports ALL organizations on /admin/managers/employees-backup
     super_principal = Principal(
         role="manager",
         email="super@example.com",
@@ -602,10 +663,9 @@ async def test_backup_routes_enforce_tenant_isolation_and_read_only(monkeypatch)
     data_all = json.loads(resp_all.body.decode("utf-8"))
     assert len(data_all["employees"]) == 2
     assert {e["organization"] for e in data_all["employees"]} == {"مؤسسة أ", "مؤسسة ب"}
-    assert {adj["id"] for adj in data_all["adjustments"]} == {"adj-1", "adj-2", "adj-3"}
+    assert {adj["id"] for adj in data_all["adjustments"]} == {"adj-1", "adj-2", "adj-prev-1", "adj-3"}
     assert {lv["id"] for lv in data_all["leaves"]} == {"lv-1", "lv-2"}
 
-    # Primary super admin exports ONE specific organization
     resp_b = await admin_managers_router.export_manager_organization_employees_backup(
         manager_id="mgr-b", format="json", principal=super_principal
     )
@@ -615,7 +675,6 @@ async def test_backup_routes_enforce_tenant_isolation_and_read_only(monkeypatch)
     assert {adj["id"] for adj in data_b["adjustments"]} == {"adj-3"}
     assert {lv["id"] for lv in data_b["leaves"]} == {"lv-2"}
 
-    # Partial DB without optional collections does not raise KeyError/AttributeError
     partial_raw = _MemDb(employees=employees_col, locations=locations_col, users=users_col)
     partial_scoped = TenantScopedDatabase(partial_raw)
     monkeypatch.setattr(employees_router, "db", partial_scoped)
@@ -624,7 +683,6 @@ async def test_backup_routes_enforce_tenant_isolation_and_read_only(monkeypatch)
         resp_partial = await employees_router.export_employees_backup(format="json", principal=principal_a)
     assert len(json.loads(resp_partial.body.decode("utf-8"))["employees"]) == 1
 
-    # Zero database mutations occurred
     for col in (
         employees_col,
         locations_col,

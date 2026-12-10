@@ -16,7 +16,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from lib.attendance_calendar import daily_attendance_records
-from lib.cycle import pay_cycle
+from lib.cycle import employee_pay_cycles, pay_cycle
 from lib.dates import now_time, today_iso
 from lib.payroll_rules import absence_deduction, minute_rate, net_of
 from lib.shift import (
@@ -75,6 +75,7 @@ LEAVE_STATUS_LABELS = {
 
 BASE_COLUMNS: tuple[str, ...] = (
     "#",
+    "تاريخ التصدير",
     "الاسم الكامل",
     "المسمى الوظيفي",
     "الراتب الأساسي (د.ع)",
@@ -102,6 +103,20 @@ BASE_COLUMNS: tuple[str, ...] = (
     "خصم التأخير وخارج الموقع (د.ع)",
     "خصم الغياب (د.ع)",
     "صافي الدورة (د.ع)",
+    "الدورة السابقة",
+    "حالة راتب الدورة السابقة",
+    "حضور الدورة السابقة",
+    "غياب الدورة السابقة",
+    "تأخير الدورة السابقة (يوم)",
+    "دقائق تأخير الدورة السابقة",
+    "خارج الموقع للدورة السابقة (دقيقة)",
+    "ساعات عمل الدورة السابقة",
+    "حوافز الدورة السابقة (د.ع)",
+    "خصومات الدورة السابقة الإدارية (د.ع)",
+    "استقطاعات الدورة السابقة الثابتة (د.ع)",
+    "خصم تأخير الدورة السابقة (د.ع)",
+    "خصم غياب الدورة السابقة (د.ع)",
+    "صافي الدورة السابقة (د.ع)",
     "البريد الإلكتروني",
     "رقم الهاتف",
     "تاريخ التعيين",
@@ -138,20 +153,20 @@ def _weekday_ar(iso_date: str) -> str:
 
 
 def _hours_label(minutes: int) -> str:
-    safe = max(0, int(minutes))
-    return f"{safe // 60}س {safe % 60}د"
-
-
-def _safe_excel_text(value: Any) -> str:
-    text = "" if value is None else str(value)
-    if text.startswith(("=", "\t", "\r")):
-        return f"'{text}"
-    return text
+    safe_min = max(0, int(minutes or 0))
+    return f"{safe_min // 60}س {safe_min % 60}د"
 
 
 def _safe_csv_text(value: Any) -> str:
     text = "" if value is None else str(value)
-    if text.startswith(("=", "+", "-", "@", "\t", "\r")):
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{text}"
+    return text
+
+
+def _safe_excel_text(value: Any) -> str:
+    text = "" if value is None else str(value)
+    if text and text[0] in ("=", "+", "-", "@"):
         return f"'{text}"
     return text
 
@@ -202,6 +217,7 @@ def _compute_cycle_metrics(
     *,
     cycle_start: str,
     cycle_end: str,
+    cycle_rank_label: str,
     live_docs: list[dict],
     archived_docs: list[dict],
     emp_leaves: list[dict],
@@ -321,10 +337,12 @@ def _compute_cycle_metrics(
         approved_at = "—"
         received_at = "—"
 
+    cycle_period_label = f"{cycle_start} ← {cycle_end}"
     summary = {
+        "cycle_rank_label": cycle_rank_label,
         "cycle_start": cycle_start,
         "cycle_end": cycle_end,
-        "cycle_period_label": f"{cycle_start} ← {cycle_end}",
+        "cycle_period_label": cycle_period_label,
         "payroll_status": status,
         "payroll_status_label": PAYROLL_STATUS_LABELS.get(status, status),
         "days_present": len(present_records),
@@ -359,6 +377,8 @@ def _compute_cycle_metrics(
         daily_rows.append(
             {
                 "employee_id": safe_emp["id"],
+                "cycle_rank_label": cycle_rank_label,
+                "cycle_period_label": cycle_period_label,
                 "date": rec.date,
                 "weekday": _weekday_ar(rec.date),
                 "status": rec.status,
@@ -413,8 +433,9 @@ def _prepare_backup_dataset(
     for p in payroll_items or []:
         payroll_by_emp[str(p.get("employee_id") or "")].append(p)
 
+    exported_at, exported_date = _export_timestamp(now)
+    today_str = exported_date if now else today_iso()
     local_now = (now or datetime.now(timezone.utc)).astimezone(BAGHDAD_TZ)
-    today_str = local_now.strftime("%Y-%m-%d") if now else today_iso()
     now_hm = local_now.strftime("%H:%M") if now else now_time()
 
     employee_rows: list[dict[str, Any]] = []
@@ -442,29 +463,69 @@ def _prepare_backup_dataset(
             "id": emp_id,
             "hire_date": str(emp.get("hire_date") or today_str),
         }
-        cur_start, cur_end = pay_cycle(safe_emp, today_str)
         emp_payroll = payroll_by_emp.get(emp_id, [])
-        cur_payroll = next((p for p in emp_payroll if p.get("cycle_start") == cur_start), None)
+        payroll_by_start = {
+            str(p.get("cycle_start") or ""): p for p in emp_payroll if p.get("cycle_start")
+        }
         emp_live_att = live_att_by_emp.get(emp_id, [])
         emp_arch_att = arch_att_by_emp.get(emp_id, [])
         emp_leaves = leaves_by_emp.get(emp_id, [])
         emp_adj = adj_by_emp.get(emp_id, [])
 
-        cur_summary, cur_daily = _compute_cycle_metrics(
-            safe_emp,
-            cycle_start=cur_start,
-            cycle_end=cur_end,
-            live_docs=emp_live_att,
-            archived_docs=emp_arch_att,
-            emp_leaves=emp_leaves,
-            emp_adjustments=emp_adj,
-            payroll_doc=cur_payroll,
-            today_str=today_str,
-            now_hm=now_hm,
-        )
+        # Always compute the employee's last 2 cycles (current + immediately preceding)
+        # with full attendance, adjustments, lateness, absence, and payroll details.
+        last_two_bounds = employee_pay_cycles(safe_emp, today_str, limit=2)
+        if not last_two_bounds:
+            last_two_bounds = [pay_cycle(safe_emp, today_str)]
+
+        last_two_summaries: list[dict[str, Any]] = []
+        included_starts: set[str] = set()
+        for idx, (c_start, c_end) in enumerate(last_two_bounds):
+            rank_label = "الدورة الحالية" if idx == 0 else "الدورة السابقة"
+            summary, daily_rows = _compute_cycle_metrics(
+                safe_emp,
+                cycle_start=c_start,
+                cycle_end=c_end,
+                cycle_rank_label=rank_label,
+                live_docs=emp_live_att,
+                archived_docs=emp_arch_att,
+                emp_leaves=emp_leaves,
+                emp_adjustments=emp_adj,
+                payroll_doc=payroll_by_start.get(c_start),
+                today_str=today_str,
+                now_hm=now_hm,
+            )
+            included_starts.add(c_start)
+            last_two_summaries.append(summary)
+            report_rows.append(
+                {
+                    "employee_id": emp_id,
+                    "employee_name": str(emp.get("name") or ""),
+                    "job_title": str(emp.get("job_title") or ""),
+                    **({"organization": org_name} if include_org_columns else {}),
+                    **summary,
+                }
+            )
+            for drow in daily_rows:
+                if (emp_id, drow["date"]) in seen_daily_keys:
+                    continue
+                seen_daily_keys.add((emp_id, drow["date"]))
+                daily_attendance_rows.append(
+                    {
+                        **drow,
+                        "employee_name": str(emp.get("name") or ""),
+                        "location_name": _resolve_location_name(drow["location_id"] or loc_id, locations_by_id),
+                        **({"organization": org_name} if include_org_columns else {}),
+                    }
+                )
+
+        cur_summary = last_two_summaries[0]
+        prev_summary = last_two_summaries[1] if len(last_two_summaries) > 1 else None
 
         emp_row: dict[str, Any] = {
             "id": emp_id,
+            "exported_at": exported_at,
+            "exported_date": exported_date,
             "name": str(emp.get("name") or ""),
             "job_title": str(emp.get("job_title") or ""),
             "base_salary": round(base_salary, 2),
@@ -496,6 +557,21 @@ def _prepare_backup_dataset(
             "late_deduction": cur_summary["late_deduction"],
             "absence_deduction": cur_summary["absence_deduction"],
             "net": cur_summary["net"],
+            "prev_cycle_period_label": prev_summary["cycle_period_label"] if prev_summary else "لا توجد",
+            "prev_payroll_status_label": prev_summary["payroll_status_label"] if prev_summary else "لا توجد",
+            "prev_days_present": prev_summary["days_present"] if prev_summary else 0,
+            "prev_days_absent": prev_summary["days_absent"] if prev_summary else 0,
+            "prev_late_days": prev_summary["late_days"] if prev_summary else 0,
+            "prev_late_minutes": prev_summary["late_minutes"] if prev_summary else 0,
+            "prev_away_minutes": prev_summary["away_minutes"] if prev_summary else 0,
+            "prev_hours_label": prev_summary["hours_label"] if prev_summary else "—",
+            "prev_bonus_total": prev_summary["bonus_total"] if prev_summary else 0.0,
+            "prev_adjustment_deductions": prev_summary["adjustment_deductions"] if prev_summary else 0.0,
+            "prev_deductions": prev_summary["deductions"] if prev_summary else 0.0,
+            "prev_late_deduction": prev_summary["late_deduction"] if prev_summary else 0.0,
+            "prev_absence_deduction": prev_summary["absence_deduction"] if prev_summary else 0.0,
+            "prev_net": prev_summary["net"] if prev_summary else 0.0,
+            "last_two_cycles": last_two_summaries,
             "email": str(emp.get("email") or ""),
             "phone": str(emp.get("phone") or ""),
             "hire_date": str(emp.get("hire_date") or ""),
@@ -511,39 +587,20 @@ def _prepare_backup_dataset(
             emp_row["manager_email"] = mgr_email
         employee_rows.append(emp_row)
 
-        report_rows.append(
-            {
-                "employee_id": emp_id,
-                "employee_name": emp_row["name"],
-                "job_title": emp_row["job_title"],
-                **({"organization": org_name} if include_org_columns else {}),
-                **cur_summary,
-            }
-        )
-
-        for drow in cur_daily:
-            seen_daily_keys.add((emp_id, drow["date"]))
-            daily_attendance_rows.append(
-                {
-                    **drow,
-                    "employee_name": emp_row["name"],
-                    "location_name": _resolve_location_name(drow["location_id"] or loc_id, locations_by_id),
-                    **({"organization": org_name} if include_org_columns else {}),
-                }
-            )
-
-        # Include any historical payroll cycles recorded for this employee
+        # Include any older historical payroll cycles beyond the last 2 cycles
         for p_doc in sorted(
             emp_payroll, key=lambda item: str(item.get("cycle_start") or ""), reverse=True
         ):
             p_start = str(p_doc.get("cycle_start") or "")
             p_end = str(p_doc.get("cycle_end") or "")
-            if not p_start or p_start == cur_start:
+            if not p_start or p_start in included_starts:
                 continue
+            included_starts.add(p_start)
             hist_summary, hist_daily = _compute_cycle_metrics(
                 safe_emp,
                 cycle_start=p_start,
                 cycle_end=p_end or p_start,
+                cycle_rank_label="دورة أقدم",
                 live_docs=emp_live_att,
                 archived_docs=emp_arch_att,
                 emp_leaves=emp_leaves,
@@ -594,6 +651,8 @@ def _prepare_backup_dataset(
                     {
                         "employee_id": emp_id,
                         "employee_name": emp_row["name"],
+                        "cycle_rank_label": "سجل إضافي",
+                        "cycle_period_label": "—",
                         "date": d_date,
                         "weekday": _weekday_ar(d_date),
                         "status": str(doc.get("status") or "present"),
@@ -668,6 +727,8 @@ def _prepare_backup_dataset(
     )
 
     return {
+        "exported_at": exported_at,
+        "exported_date": exported_date,
         "employees": employee_rows,
         "adjustments": adjustment_rows,
         "attendance_reports": report_rows,
@@ -681,7 +742,7 @@ def _prepare_backup_dataset(
 def _headers(include_org_columns: bool) -> list[str]:
     if not include_org_columns:
         return list(BASE_COLUMNS)
-    return [BASE_COLUMNS[0], *ORG_COLUMNS, *BASE_COLUMNS[1:]]
+    return [BASE_COLUMNS[0], BASE_COLUMNS[1], *ORG_COLUMNS, *BASE_COLUMNS[2:]]
 
 
 def _row_values(index: int, row: dict[str, Any], include_org_columns: bool) -> list[Any]:
@@ -692,6 +753,7 @@ def _row_values(index: int, row: dict[str, Any], include_org_columns: bool) -> l
     )
     return [
         index,
+        row["exported_at"],
         *org_vals,
         row["name"],
         row["job_title"],
@@ -720,6 +782,20 @@ def _row_values(index: int, row: dict[str, Any], include_org_columns: bool) -> l
         row["late_deduction"],
         row["absence_deduction"],
         row["net"],
+        row["prev_cycle_period_label"],
+        row["prev_payroll_status_label"],
+        row["prev_days_present"],
+        row["prev_days_absent"],
+        row["prev_late_days"],
+        row["prev_late_minutes"],
+        row["prev_away_minutes"],
+        row["prev_hours_label"],
+        row["prev_bonus_total"],
+        row["prev_adjustment_deductions"],
+        row["prev_deductions"],
+        row["prev_late_deduction"],
+        row["prev_absence_deduction"],
+        row["prev_net"],
         row["email"],
         row["phone"],
         row["hire_date"],
@@ -735,12 +811,18 @@ def _style_sheet_table(
     headers: list[str],
     rows_values: list[list[Any]],
     *,
+    banner_title: str,
+    banner_subtitle: str,
     numeric_headers: set[str],
     currency_headers: set[str],
     centered_headers: set[str] | None = None,
     highlight_headers: dict[str, Font] | None = None,
 ) -> None:
     ws.views.sheetView[0].rightToLeft = True
+    banner_fill = PatternFill(start_color="115E59", end_color="115E59", fill_type="solid")
+    banner_font = Font(name="Calibri", size=12, bold=True, color="FFFFFF")
+    meta_fill = PatternFill(start_color="F0FDFA", end_color="F0FDFA", fill_type="solid")
+    meta_font = Font(name="Calibri", size=10, bold=True, color="115E59")
     header_fill = PatternFill(start_color="0F766E", end_color="0F766E", fill_type="solid")
     header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
     zebra_fill = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
@@ -748,10 +830,31 @@ def _style_sheet_table(
     thin_side = Side(style="thin", color="CBD5E1")
     cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
 
-    ws.append(headers)
-    ws.row_dimensions[1].height = 28
-    for col_idx in range(1, len(headers) + 1):
-        cell = ws.cell(row=1, column=col_idx)
+    last_col_letter = get_column_letter(len(headers))
+
+    # Row 1: Sheet title banner
+    c_title = ws.cell(row=1, column=1, value=_safe_excel_text(banner_title))
+    c_title.fill = banner_fill
+    c_title.font = banner_font
+    c_title.alignment = Alignment(horizontal="right", vertical="center")
+    ws.row_dimensions[1].height = 26
+    if len(headers) > 1:
+        ws.merge_cells(f"A1:{last_col_letter}1")
+
+    # Row 2: Export date & metadata banner
+    c_meta = ws.cell(row=2, column=1, value=_safe_excel_text(banner_subtitle))
+    c_meta.fill = meta_fill
+    c_meta.font = meta_font
+    c_meta.alignment = Alignment(horizontal="right", vertical="center")
+    ws.row_dimensions[2].height = 22
+    if len(headers) > 1:
+        ws.merge_cells(f"A2:{last_col_letter}2")
+
+    # Row 3: Column headers
+    header_row_idx = 3
+    ws.row_dimensions[header_row_idx].height = 28
+    for col_idx, header in enumerate(headers, start=1):
+        cell = ws.cell(row=header_row_idx, column=col_idx, value=header)
         cell.fill = header_fill
         cell.font = header_font
         cell.border = cell_border
@@ -761,7 +864,7 @@ def _style_sheet_table(
     highlights = highlight_headers or {}
 
     for idx, values in enumerate(rows_values, start=1):
-        excel_row = idx + 1
+        excel_row = idx + header_row_idx
         ws.row_dimensions[excel_row].height = 22
         for col_idx, header in enumerate(headers, start=1):
             raw_val = values[col_idx - 1]
@@ -784,13 +887,13 @@ def _style_sheet_table(
             if idx % 2 == 0:
                 cell.fill = zebra_fill
 
-    ws.freeze_panes = "A2"
+    ws.freeze_panes = "A4"
     if rows_values:
-        ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{len(rows_values) + 1}"
+        ws.auto_filter.ref = f"A3:{last_col_letter}{len(rows_values) + header_row_idx}"
 
     for col_idx, header in enumerate(headers, start=1):
         max_len = len(header)
-        for row_idx in range(2, len(rows_values) + 2):
+        for row_idx in range(header_row_idx + 1, len(rows_values) + header_row_idx + 1):
             val_str = str(ws.cell(row=row_idx, column=col_idx).value or "")
             if len(val_str) > max_len:
                 max_len = len(val_str)
@@ -825,14 +928,18 @@ def build_employees_backup_xlsx(
         now=now,
     )
     rows = dataset["employees"]
-    exported_at, _ = _export_timestamp(now)
+    exported_at = dataset["exported_at"]
+    exported_date = dataset["exported_date"]
+    banner_subtitle = (
+        f"تاريخ التصدير: {exported_at} (توقيت بغداد)   |   التاريخ: {exported_date}   |   تم التصدير بواسطة: {exported_by}"
+    )
 
     wb = Workbook()
     code_font = Font(name="Calibri", size=11, bold=True, color="0F766E")
     red_font = Font(name="Calibri", size=11, bold=True, color="BE123C")
     green_font = Font(name="Calibri", size=11, bold=True, color="047857")
 
-    # Sheet 1: Employees Master + Current Cycle Deductions/Bonuses/Attendance Summary
+    # Sheet 1: Employees Master + Last Two Cycles Summary
     ws_emp = wb.active
     assert ws_emp is not None
     ws_emp.title = "بيانات الموظفين"
@@ -842,6 +949,8 @@ def build_employees_backup_xlsx(
         ws_emp,
         emp_headers,
         emp_values,
+        banner_title=f"نسخة احتياطية شاملة لبيانات الموظفين (آخر دورتين) — {workspace_label}",
+        banner_subtitle=banner_subtitle,
         numeric_headers={
             "#",
             "الراتب الأساسي (د.ع)",
@@ -859,6 +968,17 @@ def build_employees_backup_xlsx(
             "خصم التأخير وخارج الموقع (د.ع)",
             "خصم الغياب (د.ع)",
             "صافي الدورة (د.ع)",
+            "حضور الدورة السابقة",
+            "غياب الدورة السابقة",
+            "تأخير الدورة السابقة (يوم)",
+            "دقائق تأخير الدورة السابقة",
+            "خارج الموقع للدورة السابقة (دقيقة)",
+            "حوافز الدورة السابقة (د.ع)",
+            "خصومات الدورة السابقة الإدارية (د.ع)",
+            "استقطاعات الدورة السابقة الثابتة (د.ع)",
+            "خصم تأخير الدورة السابقة (د.ع)",
+            "خصم غياب الدورة السابقة (د.ع)",
+            "صافي الدورة السابقة (د.ع)",
             "رصيد الإجازات الشهري",
         },
         currency_headers={
@@ -871,8 +991,15 @@ def build_employees_backup_xlsx(
             "خصم التأخير وخارج الموقع (د.ع)",
             "خصم الغياب (د.ع)",
             "صافي الدورة (د.ع)",
+            "حوافز الدورة السابقة (د.ع)",
+            "خصومات الدورة السابقة الإدارية (د.ع)",
+            "استقطاعات الدورة السابقة الثابتة (د.ع)",
+            "خصم تأخير الدورة السابقة (د.ع)",
+            "خصم غياب الدورة السابقة (د.ع)",
+            "صافي الدورة السابقة (د.ع)",
         },
         centered_headers={
+            "تاريخ التصدير",
             "رمز الدخول",
             "بداية الدوام",
             "نهاية الدوام",
@@ -881,6 +1008,9 @@ def build_employees_backup_xlsx(
             "الدورة الحالية",
             "حالة راتب الدورة",
             "إجمالي ساعات العمل",
+            "الدورة السابقة",
+            "حالة راتب الدورة السابقة",
+            "ساعات عمل الدورة السابقة",
         },
         highlight_headers={
             "رمز الدخول": code_font,
@@ -890,6 +1020,12 @@ def build_employees_backup_xlsx(
             "خصم التأخير وخارج الموقع (د.ع)": red_font,
             "خصم الغياب (د.ع)": red_font,
             "صافي الدورة (د.ع)": code_font,
+            "حوافز الدورة السابقة (د.ع)": green_font,
+            "خصومات الدورة السابقة الإدارية (د.ع)": red_font,
+            "استقطاعات الدورة السابقة الثابتة (د.ع)": red_font,
+            "خصم تأخير الدورة السابقة (د.ع)": red_font,
+            "خصم غياب الدورة السابقة (د.ع)": red_font,
+            "صافي الدورة السابقة (د.ع)": code_font,
         },
     )
 
@@ -930,18 +1066,23 @@ def build_employees_backup_xlsx(
         ws_adj,
         adj_headers,
         adj_values,
+        banner_title=f"سجل الحوافز والخصومات — {workspace_label}",
+        banner_subtitle=banner_subtitle,
         numeric_headers={"#", "المبلغ (د.ع)"},
         currency_headers={"المبلغ (د.ع)"},
         centered_headers={"النوع", "التاريخ", "بداية الدورة", "نهاية الدورة", "حالة التسوية"},
     )
 
-    # Sheet 3: Attendance & Cycle Payroll Reports
+    # Sheet 3: Attendance & Cycle Payroll Reports (always includes last 2 cycles per employee)
     ws_rep = wb.create_sheet("تقرير الحضور والدورات")
     rep_headers = [
         "#",
         *(["المؤسسة / الجهة"] if include_org_columns else []),
         "اسم الموظف",
         "المسمى الوظيفي",
+        "تصنيف الدورة",
+        "بداية الدورة",
+        "نهاية الدورة",
         "الدورة",
         "حالة الراتب",
         "أيام الحضور",
@@ -969,6 +1110,9 @@ def build_employees_backup_xlsx(
             *([rep["organization"]] if include_org_columns else []),
             rep["employee_name"],
             rep["job_title"],
+            rep["cycle_rank_label"],
+            rep["cycle_start"],
+            rep["cycle_end"],
             rep["cycle_period_label"],
             rep["payroll_status_label"],
             rep["days_present"],
@@ -996,6 +1140,8 @@ def build_employees_backup_xlsx(
         ws_rep,
         rep_headers,
         rep_values,
+        banner_title=f"تقرير الحضور والرواتب لآخر دورتين والدورات السابقة — {workspace_label}",
+        banner_subtitle=banner_subtitle,
         numeric_headers={
             "#",
             "أيام الحضور",
@@ -1023,7 +1169,17 @@ def build_employees_backup_xlsx(
             "خصم الغياب (د.ع)",
             "الصافي (د.ع)",
         },
-        centered_headers={"الدورة", "حالة الراتب", "إجمالي ساعات العمل", "متوسط الحضور", "تاريخ الاعتماد", "تاريخ الاستلام"},
+        centered_headers={
+            "تصنيف الدورة",
+            "بداية الدورة",
+            "نهاية الدورة",
+            "الدورة",
+            "حالة الراتب",
+            "إجمالي ساعات العمل",
+            "متوسط الحضور",
+            "تاريخ الاعتماد",
+            "تاريخ الاستلام",
+        },
         highlight_headers={
             "الحوافز (د.ع)": green_font,
             "الخصومات الإدارية (د.ع)": red_font,
@@ -1033,12 +1189,14 @@ def build_employees_backup_xlsx(
         },
     )
 
-    # Sheet 4: Full Daily Attendance Log
+    # Sheet 4: Full Daily Attendance Log (covers last 2 cycles + historical/archived records)
     ws_daily = wb.create_sheet("سجل الحضور اليومي")
     daily_headers = [
         "#",
         *(["المؤسسة / الجهة"] if include_org_columns else []),
         "اسم الموظف",
+        "تصنيف الدورة",
+        "فترة الدورة",
         "التاريخ",
         "اليوم",
         "الحالة",
@@ -1055,6 +1213,8 @@ def build_employees_backup_xlsx(
             idx,
             *([d["organization"]] if include_org_columns else []),
             d["employee_name"],
+            d.get("cycle_rank_label", "—"),
+            d.get("cycle_period_label", "—"),
             d["date"],
             d["weekday"],
             d["status_label"],
@@ -1072,9 +1232,21 @@ def build_employees_backup_xlsx(
         ws_daily,
         daily_headers,
         daily_values,
+        banner_title=f"سجل الحضور والانصراف اليومي — {workspace_label}",
+        banner_subtitle=banner_subtitle,
         numeric_headers={"#", "دقائق التأخير", "خارج الموقع (دقيقة)"},
         currency_headers=set(),
-        centered_headers={"التاريخ", "اليوم", "الحالة", "وقت الحضور", "وقت الانصراف", "ساعات العمل", "نوع السجل"},
+        centered_headers={
+            "تصنيف الدورة",
+            "فترة الدورة",
+            "التاريخ",
+            "اليوم",
+            "الحالة",
+            "وقت الحضور",
+            "وقت الانصراف",
+            "ساعات العمل",
+            "نوع السجل",
+        },
     )
 
     # Sheet 5: Leaves
@@ -1108,6 +1280,8 @@ def build_employees_backup_xlsx(
         ws_lv,
         lv_headers,
         lv_values,
+        banner_title=f"سجل الإجازات — {workspace_label}",
+        banner_subtitle=banner_subtitle,
         numeric_headers={"#"},
         currency_headers=set(),
         centered_headers={"نوع الإجازة", "من تاريخ", "إلى تاريخ", "الحالة"},
@@ -1147,6 +1321,8 @@ def build_employees_backup_xlsx(
         ws_loc,
         loc_headers,
         loc_values,
+        banner_title=f"مواقع العمل المعتمدة — {workspace_label}",
+        banner_subtitle=banner_subtitle,
         numeric_headers={"#", "خط العرض", "خط الطول", "نطاق الحضور (متر)", "عدد الموظفين المربوطين"},
         currency_headers=set(),
     )
@@ -1164,6 +1340,7 @@ def build_employees_backup_xlsx(
     summary_rows = [
         ("البيان", "القيمة"),
         ("تاريخ التصدير (توقيت بغداد)", exported_at),
+        ("تاريخ الملف", exported_date),
         ("الجهة / مساحة العمل", workspace_label),
         ("تم التصدير بواسطة", exported_by),
         ("إجمالي الموظفين", len(rows)),
@@ -1173,9 +1350,15 @@ def build_employees_backup_xlsx(
         ("إجمالي البدلات (د.ع)", round(sum(r["allowances"] for r in rows), 2)),
         ("إجمالي الحوافز للدورة الحالية (د.ع)", round(sum(r["bonus_total"] for r in rows), 2)),
         ("إجمالي الخصومات الإدارية للدورة الحالية (د.ع)", round(sum(r["adjustment_deductions"] for r in rows), 2)),
-        ("إجمالي خصومات التأخير وخارج الموقع (د.ع)", round(sum(r["late_deduction"] for r in rows), 2)),
-        ("إجمالي خصومات الغياب (د.ع)", round(sum(r["absence_deduction"] for r in rows), 2)),
+        ("إجمالي خصومات التأخير وخارج الموقع للدورة الحالية (د.ع)", round(sum(r["late_deduction"] for r in rows), 2)),
+        ("إجمالي خصومات الغياب للدورة الحالية (د.ع)", round(sum(r["absence_deduction"] for r in rows), 2)),
         ("إجمالي صافي الرواتب للدورة الحالية (د.ع)", round(sum(r["net"] for r in rows), 2)),
+        ("إجمالي الحوافز للدورة السابقة (د.ع)", round(sum(r["prev_bonus_total"] for r in rows), 2)),
+        ("إجمالي الخصومات الإدارية للدورة السابقة (د.ع)", round(sum(r["prev_adjustment_deductions"] for r in rows), 2)),
+        ("إجمالي خصومات التأخير وخارج الموقع للدورة السابقة (د.ع)", round(sum(r["prev_late_deduction"] for r in rows), 2)),
+        ("إجمالي خصومات الغياب للدورة السابقة (د.ع)", round(sum(r["prev_absence_deduction"] for r in rows), 2)),
+        ("إجمالي صافي الرواتب للدورة السابقة (د.ع)", round(sum(r["prev_net"] for r in rows), 2)),
+        ("عدد تقارير الحضور والدورات", len(dataset["attendance_reports"])),
         ("عدد بنود الحوافز والخصومات", len(dataset["adjustments"])),
         ("عدد سجلات الحضور اليومي", len(dataset["daily_attendance"])),
         ("عدد طلبات الإجازات", len(dataset["leaves"])),
@@ -1207,7 +1390,7 @@ def build_employees_backup_xlsx(
             c2.font = body_font
             c1.border = cell_border
             c2.border = cell_border
-    ws_sum.column_dimensions["A"].width = 40
+    ws_sum.column_dimensions["A"].width = 48
     ws_sum.column_dimensions["B"].width = 38
 
     output = io.BytesIO()
@@ -1285,12 +1468,16 @@ def build_employees_backup_json(
     )
     rows = dataset["employees"]
     location_counts = dataset["location_counts"]
-    exported_at, _ = _export_timestamp(now)
+    exported_at = dataset["exported_at"]
+    exported_date = dataset["exported_date"]
     payload = {
         "exported_at": exported_at,
+        "exported_date": exported_date,
         "workspace": workspace_label,
         "exported_by": exported_by,
         "summary": {
+            "exported_at": exported_at,
+            "exported_date": exported_date,
             "total_employees": len(rows),
             "active_employees": sum(1 for r in rows if r["status"] == "active"),
             "inactive_employees": sum(1 for r in rows if r["status"] != "active"),
@@ -1301,6 +1488,14 @@ def build_employees_backup_json(
             "total_late_deductions": round(sum(r["late_deduction"] for r in rows), 2),
             "total_absence_deductions": round(sum(r["absence_deduction"] for r in rows), 2),
             "total_net_payroll": round(sum(r["net"] for r in rows), 2),
+            "total_prev_bonuses": round(sum(r["prev_bonus_total"] for r in rows), 2),
+            "total_prev_adjustment_deductions": round(
+                sum(r["prev_adjustment_deductions"] for r in rows), 2
+            ),
+            "total_prev_late_deductions": round(sum(r["prev_late_deduction"] for r in rows), 2),
+            "total_prev_absence_deductions": round(sum(r["prev_absence_deduction"] for r in rows), 2),
+            "total_prev_net_payroll": round(sum(r["prev_net"] for r in rows), 2),
+            "total_attendance_reports": len(dataset["attendance_reports"]),
             "total_adjustments": len(dataset["adjustments"]),
             "total_daily_attendance": len(dataset["daily_attendance"]),
             "total_leaves": len(dataset["leaves"]),
@@ -1328,7 +1523,7 @@ def build_employees_backup_json(
 
 def backup_content_disposition(filename: str, fallback_ascii: str) -> str:
     encoded = quote(filename)
-    return f'attachment; filename="{fallback_ascii}"; filename*=UTF-8\'\'{encoded}'
+    return f'attachment; filename="{fallback_ascii}"; filename*=UTF-8''{encoded}'
 
 
 def backup_http_response(
