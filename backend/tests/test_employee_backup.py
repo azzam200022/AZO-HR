@@ -467,8 +467,8 @@ def test_build_xlsx_backup_contains_last_two_cycles_export_date_and_rtl_sheets()
     assert summary_dict["إجمالي الرواتب الأساسية (د.ع)"] == 900000
     assert summary_dict["إجمالي الحوافز للدورة الحالية (د.ع)"] == 50000
     assert summary_dict["إجمالي الخصومات الإدارية للدورة الحالية (د.ع)"] == 15000
-    assert summary_dict["إجمالي خصومات التأخير وخارج الموقع (د.ع)"] == 2500
-    assert summary_dict["إجمالي خصومات الغياب (د.ع)"] == 60000
+    assert summary_dict["إجمالي خصومات التأخير وخارج الموقع للدورة الحالية (د.ع)"] == 2500
+    assert summary_dict["إجمالي خصومات الغياب للدورة الحالية (د.ع)"] == 60000
     assert summary_dict["إجمالي صافي الرواتب للدورة الحالية (د.ع)"] == 1022500
     assert summary_dict["إجمالي الحوافز للدورة السابقة (د.ع)"] == 30000
     assert summary_dict["إجمالي صافي الرواتب للدورة السابقة (د.ع)"] == 1034062.5
