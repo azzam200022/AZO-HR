@@ -5,13 +5,20 @@ from lib.cycle import cycle_label, employee_pay_cycles, pay_cycle
 from lib.dates import aware, current_month, now_utc, today_iso
 from lib.db import db
 from lib.notify import notify_employee_event
+from lib.payroll_due import (
+    DUE_STATUS_PRIORITY,
+    employee_due_status,
+    payroll_item_due_fields,
+)
 from lib.payroll_rules import cycle_figures, net_of
 from models.hr import (
     EmployeePayrollCycle,
+    EmployeePayrollDueSummary,
     GenerateResult,
     PayrollCyclePay,
     PayrollGenerate,
     PayrollItem,
+    PayrollItemView,
     PayrollUpdate,
 )
 
@@ -46,26 +53,88 @@ async def _notify_payroll_pending_receipt(employee: dict, fresh: dict) -> None:
     )
 
 
-@router.get("", response_model=list[PayrollItem])
+def _to_view_model(doc: dict) -> PayrollItemView:
+    doc["created_at"] = aware(doc.get("created_at"))
+    for field in ("payment_approved_at", "paid_at", "received_at"):
+        if doc.get(field) is not None:
+            doc[field] = aware(doc[field])
+    return PayrollItemView(**doc)
+
+
+@router.get("", response_model=list[PayrollItemView])
 async def list_payroll(month: str | None = None, employee_id: str | None = None):
-    """Payslips covering the cycle each employee is in during `month`.
-    Items are keyed by their own cycle label, so filtering by the calendar month directly
-    would hide exactly the payslip the manager is looking at.
-    """
+    """Payslips covering the cycle each employee is in during `month`, prioritized by overdue delay."""
     month = month or current_month()
     reference = _reference_date(month)
+    today = today_iso()
     emp_query: dict = {"id": employee_id} if employee_id else {}
     employees = await db.employees.find(emp_query).to_list(1000)
-    docs: list[dict] = []
+    payroll_query: dict = {"employee_id": employee_id} if employee_id else {}
+    all_payroll_docs = await db.payroll.find(payroll_query).to_list(5000)
+    payroll_by_emp: dict[str, list[dict]] = {}
+    for pdoc in all_payroll_docs:
+        emp_id = pdoc.get("employee_id")
+        if emp_id:
+            payroll_by_emp.setdefault(emp_id, []).append(pdoc)
+
+    enriched: list[tuple[tuple, dict]] = []
     for emp in employees:
         start, _end = pay_cycle(emp, reference)
-        # Matched on the exact cycle start: labels alone would collide with legacy
-        # calendar-month items and hide the payslip being worked on.
-        doc = await db.payroll.find_one({"employee_id": emp["id"], "cycle_start": start})
-        if doc:
-            docs.append(doc)
-    docs.sort(key=lambda d: d.get("net", 0), reverse=True)
-    return [_to_model(d) for d in docs]
+        emp_docs = payroll_by_emp.get(emp["id"], [])
+        doc = next((d for d in emp_docs if d.get("cycle_start") == start), None)
+        if not doc:
+            continue
+        due_fields = payroll_item_due_fields(doc, emp, emp_docs, today)
+        row = {**doc, **due_fields}
+        sort_key = (
+            DUE_STATUS_PRIORITY.get(due_fields["due_status"], 99),
+            -int(due_fields["overdue_days"]),
+            -float(doc.get("net", 0)),
+            emp.get("name", ""),
+        )
+        enriched.append((sort_key, row))
+
+    enriched.sort(key=lambda pair: pair[0])
+    return [_to_view_model(row) for _, row in enriched]
+
+
+@router.get("/due-overview", response_model=list[EmployeePayrollDueSummary])
+async def payroll_due_overview():
+    """Return active employees prioritized by overdue salary delay (most overdue first)."""
+    today = today_iso()
+    employees = await db.employees.find({"status": "active"}).to_list(1000)
+    all_payroll_docs = await db.payroll.find({}).to_list(5000)
+    payroll_by_emp: dict[str, list[dict]] = {}
+    for pdoc in all_payroll_docs:
+        emp_id = pdoc.get("employee_id")
+        if emp_id:
+            payroll_by_emp.setdefault(emp_id, []).append(pdoc)
+
+    rows: list[tuple[tuple, EmployeePayrollDueSummary]] = []
+    for emp in employees:
+        emp_docs = payroll_by_emp.get(emp["id"], [])
+        due = employee_due_status(emp, emp_docs, today)
+        summary = EmployeePayrollDueSummary(
+            employee_id=emp["id"],
+            employee_name=emp.get("name", ""),
+            job_title=emp.get("job_title", ""),
+            has_photo=bool(emp.get("has_photo")),
+            due_status=due["due_status"],
+            overdue_days=int(due["overdue_days"]),
+            due_date=due["due_date"],
+            cycle_start=due["cycle_start"],
+            cycle_end=due["cycle_end"],
+            cycle_status=due["cycle_status"],
+        )
+        sort_key = (
+            DUE_STATUS_PRIORITY.get(due["due_status"], 99),
+            -int(due["overdue_days"]),
+            emp.get("name", ""),
+        )
+        rows.append((sort_key, summary))
+
+    rows.sort(key=lambda pair: pair[0])
+    return [summary for _, summary in rows]
 
 
 @router.get("/cycles/{employee_id}", response_model=list[EmployeePayrollCycle])

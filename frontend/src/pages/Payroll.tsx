@@ -15,6 +15,13 @@ import {
 } from "lucide-react";
 
 import { apiDelete, apiGet, apiPatch, apiPost, getApiOrigin } from "@/lib/api";
+import {
+  overdueDaysLabel,
+  pickPreferredUnpaidCycleStart,
+  resolveItemDueInfo,
+  sortEmployeesByDuePriority,
+  sortPayrollItemsByDuePriority,
+} from "@/lib/payroll-due";
 import type { DownloadEmployeePayrollPdfParams } from "@/lib/payroll-pdf";
 import EmployeeAvatar from "@/components/EmployeeAvatar";
 import {
@@ -31,6 +38,7 @@ import {
   type Adjustment,
   type Employee,
   type EmployeePayrollCycle,
+  type EmployeePayrollDueSummary,
   type GenerateResult,
   type PayrollItem,
   type PayrollStatus,
@@ -101,26 +109,41 @@ export default function Payroll() {
     queryKey: ["payroll", month],
     queryFn: () => apiGet<PayrollItem[]>(`/payroll?month=${month}`),
   });
+  const dueOverviewQuery = useQuery({
+    queryKey: ["payroll", "due-overview"],
+    queryFn: () => apiGet<EmployeePayrollDueSummary[]>("/payroll/due-overview"),
+  });
   const employeesQuery = useQuery({
     queryKey: ["employees"],
     queryFn: () => apiGet<Employee[]>("/employees"),
   });
 
   const items = itemsQuery.data ?? [];
+  const dueOverview = dueOverviewQuery.data ?? [];
+  const dueByEmployee = new Map(dueOverview.map((d) => [d.employee_id, d]));
+  const urgentDueEmployees = dueOverview.filter(
+    (d) => d.due_status === "overdue" || d.due_status === "due_today",
+  );
   const employees = employeesQuery.data ?? [];
-  const activeEmployees = employees.filter((e) => e.status === "active");
+  const activeEmployees = sortEmployeesByDuePriority(
+    employees.filter((e) => e.status === "active"),
+    dueByEmployee,
+  );
   const employeeById = (id: string) => employees.find((e) => e.id === id);
   const employeeName = (id: string) => employeeById(id)?.name ?? "—";
-  const filteredItems = items.filter((item) => {
-    const emp = employeeById(item.employee_id);
-    const matchesStatus = statusFilter === "all" || item.status === statusFilter;
-    const term = search.trim().toLowerCase();
-    const matchesSearch =
-      !term ||
-      (emp?.name ?? "").toLowerCase().includes(term) ||
-      (emp?.job_title ?? "").toLowerCase().includes(term);
-    return matchesStatus && matchesSearch;
-  });
+  const filteredItems = sortPayrollItemsByDuePriority(
+    items.filter((item) => {
+      const emp = employeeById(item.employee_id);
+      const matchesStatus = statusFilter === "all" || item.status === statusFilter;
+      const term = search.trim().toLowerCase();
+      const matchesSearch =
+        !term ||
+        (emp?.name ?? "").toLowerCase().includes(term) ||
+        (emp?.job_title ?? "").toLowerCase().includes(term);
+      return matchesStatus && matchesSearch;
+    }),
+    dueByEmployee,
+  );
   const activeDetailsItem = detailsFor
     ? (items.find((i) => i.id === detailsFor.id) ?? detailsFor)
     : null;
@@ -139,11 +162,11 @@ export default function Payroll() {
   });
 
   const cycles = cyclesQuery.data ?? [];
-  const effectiveCycleStart =
-    payCycleStart && cycles.some((c) => c.cycle_start === payCycleStart)
-      ? payCycleStart
-      : (cycles.find((c) => c.status === "unpaid" || c.status === "draft") ?? cycles[0])
-          ?.cycle_start ?? "";
+  const effectiveCycleStart = pickPreferredUnpaidCycleStart(
+    cycles,
+    payCycleStart,
+    dueByEmployee.get(payEmployeeId),
+  );
   const selectedCycle = cycles.find((c) => c.cycle_start === effectiveCycleStart) ?? null;
 
   const historyCycles = historyCyclesQuery.data ?? [];
@@ -411,6 +434,68 @@ export default function Payroll() {
         </div>
       </div>
 
+      {urgentDueEmployees.length > 0 && (
+        <div
+          className="mb-4 rounded-2xl border border-red-200 bg-red-50/60 p-4 shadow-xs"
+          data-testid="payroll-due-priority-panel"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-red-900">
+                رواتب مستحقة ومتأخرة ({formatNumber(urgentDueEmployees.length)})
+              </h2>
+              <p className="text-xs text-red-700">
+                مرتبة حسب الأكثر تأخراً أولاً لاعتماد الدفع مباشرة.
+              </p>
+            </div>
+          </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {urgentDueEmployees.map((dueEmp) => (
+              <div
+                key={`${dueEmp.employee_id}-${dueEmp.cycle_start}`}
+                className="flex items-center justify-between gap-2 rounded-xl border border-red-200/80 bg-white px-3 py-2.5 shadow-2xs"
+                data-testid={`payroll-due-priority-card-${dueEmp.employee_id}`}
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="truncate text-sm font-bold text-slate-900">
+                      {dueEmp.employee_name}
+                    </span>
+                    {dueEmp.due_status === "overdue" ? (
+                      <span
+                        className="inline-flex items-center rounded-md border border-red-200 bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700"
+                        data-testid={`payroll-due-panel-overdue-badge-${dueEmp.employee_id}`}
+                      >
+                        {overdueDaysLabel(dueEmp.overdue_days)}
+                      </span>
+                    ) : (
+                      <span
+                        className="inline-flex items-center rounded-md border border-amber-200 bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                        data-testid={`payroll-due-panel-today-badge-${dueEmp.employee_id}`}
+                      >
+                        مستحق اليوم
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-[11px] tabular-nums text-slate-500" dir="ltr">
+                    {fmtDate(dueEmp.cycle_start)} ← {fmtDate(dueEmp.cycle_end)}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openPayDialog(dueEmp.employee_id, dueEmp.cycle_start)}
+                  data-testid={`payroll-due-panel-pay-btn-${dueEmp.employee_id}`}
+                >
+                  <BadgeCheck className="h-4 w-4" />
+                  اعتماد الدفع
+                </Button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {itemsQuery.isLoading ? (
         <LoadingBlock className="h-64" />
       ) : items.length === 0 ? (
@@ -429,10 +514,17 @@ export default function Payroll() {
           <div className="grid gap-3 md:hidden" data-testid="payroll-mobile-list">
             {filteredItems.map((item) => {
               const emp = employeeById(item.employee_id);
+              const dueInfo = resolveItemDueInfo(item, dueByEmployee);
+              const isOverdue = dueInfo.dueStatus === "overdue";
+              const isDueToday = dueInfo.dueStatus === "due_today";
+              const isDueTomorrow = dueInfo.dueStatus === "due_tomorrow";
               return (
                 <div
                   key={item.id}
-                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
+                  className={cn(
+                    "rounded-2xl border bg-white p-4 shadow-xs",
+                    isOverdue ? "border-red-200 bg-red-50/30" : "border-slate-200",
+                  )}
                   data-testid={`payroll-card-${item.id}`}
                 >
                   <div className="flex items-start justify-between gap-3">
@@ -447,9 +539,35 @@ export default function Payroll() {
                         testId={`payroll-mobile-avatar-${item.id}`}
                       />
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-slate-900">
-                          {emp?.name ?? "—"}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="truncate text-sm font-bold text-slate-900">
+                            {emp?.name ?? "—"}
+                          </p>
+                          {isOverdue && (
+                            <span
+                              className="inline-flex items-center rounded-md border border-red-200 bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700"
+                              data-testid={`payroll-mobile-overdue-badge-${item.id}`}
+                            >
+                              {overdueDaysLabel(dueInfo.overdueDays)}
+                            </span>
+                          )}
+                          {isDueToday && (
+                            <span
+                              className="inline-flex items-center rounded-md border border-amber-200 bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                              data-testid={`payroll-mobile-due-today-badge-${item.id}`}
+                            >
+                              مستحق اليوم
+                            </span>
+                          )}
+                          {isDueTomorrow && (
+                            <span
+                              className="inline-flex items-center rounded-md border border-sky-200 bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800"
+                              data-testid={`payroll-mobile-due-tomorrow-badge-${item.id}`}
+                            >
+                              يستحق غداً
+                            </span>
+                          )}
+                        </div>
                         <p className="mt-0.5 truncate text-xs text-slate-500">
                           {emp?.job_title || "—"}
                         </p>
@@ -526,7 +644,7 @@ export default function Payroll() {
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => openPayDialog(item.employee_id, item.cycle_start)}
+                      onClick={() => openPayDialog(item.employee_id, dueInfo.dueCycleStart || item.cycle_start)}
                       data-testid={`payroll-mobile-mark-paid-btn-${item.id}`}
                     >
                       <BadgeCheck className="h-4 w-4" />
@@ -572,8 +690,16 @@ export default function Payroll() {
               <TableBody>
                 {filteredItems.map((item) => {
                   const emp = employeeById(item.employee_id);
+                  const dueInfo = resolveItemDueInfo(item, dueByEmployee);
+                  const isOverdue = dueInfo.dueStatus === "overdue";
+                  const isDueToday = dueInfo.dueStatus === "due_today";
+                  const isDueTomorrow = dueInfo.dueStatus === "due_tomorrow";
                   return (
-                    <TableRow key={item.id} data-testid={`payroll-row-${item.id}`}>
+                    <TableRow
+                      key={item.id}
+                      className={isOverdue ? "bg-red-50/40 hover:bg-red-50/70" : undefined}
+                      data-testid={`payroll-row-${item.id}`}
+                    >
                       <TableCell>
                         <div className="flex items-center gap-3">
                           <EmployeeAvatar
@@ -586,9 +712,35 @@ export default function Payroll() {
                             testId={`payroll-avatar-${item.id}`}
                           />
                           <div>
-                            <p className="text-sm font-semibold text-slate-900">
-                              {emp?.name ?? "—"}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="text-sm font-semibold text-slate-900">
+                                {emp?.name ?? "—"}
+                              </p>
+                              {isOverdue && (
+                                <span
+                                  className="inline-flex items-center rounded-md border border-red-200 bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700"
+                                  data-testid={`payroll-overdue-badge-${item.id}`}
+                                >
+                                  {overdueDaysLabel(dueInfo.overdueDays)}
+                                </span>
+                              )}
+                              {isDueToday && (
+                                <span
+                                  className="inline-flex items-center rounded-md border border-amber-200 bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                                  data-testid={`payroll-due-today-badge-${item.id}`}
+                                >
+                                  مستحق اليوم
+                                </span>
+                              )}
+                              {isDueTomorrow && (
+                                <span
+                                  className="inline-flex items-center rounded-md border border-sky-200 bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800"
+                                  data-testid={`payroll-due-tomorrow-badge-${item.id}`}
+                                >
+                                  يستحق غداً
+                                </span>
+                              )}
+                            </div>
                             <p className="text-xs text-slate-500">{emp?.job_title || "—"}</p>
                           </div>
                         </div>
@@ -658,7 +810,7 @@ export default function Payroll() {
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => openPayDialog(item.employee_id, item.cycle_start)}
+                            onClick={() => openPayDialog(item.employee_id, dueInfo.dueCycleStart || item.cycle_start)}
                             data-testid={`payroll-mark-paid-btn-${item.id}`}
                           >
                             <BadgeCheck className="h-4 w-4" />
@@ -824,11 +976,23 @@ export default function Payroll() {
                 className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
                 data-testid="pay-employee-select"
               >
-                {selectablePayEmployees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.name}
-                  </option>
-                ))}
+                {selectablePayEmployees.map((emp) => {
+                  const due = dueByEmployee.get(emp.id);
+                  const suffix =
+                    due?.due_status === "overdue"
+                      ? ` — ${overdueDaysLabel(due.overdue_days)}`
+                      : due?.due_status === "due_today"
+                        ? " — مستحق اليوم"
+                        : due?.due_status === "due_tomorrow"
+                          ? " — يستحق غداً"
+                          : "";
+                  return (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.name}
+                      {suffix}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 

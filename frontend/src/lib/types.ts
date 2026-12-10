@@ -216,6 +216,14 @@ export interface EmployeeProductUpdate {
   photo_data?: string | null;
 }
 
+export type PayrollDueStatus =
+  | "overdue"
+  | "due_today"
+  | "due_tomorrow"
+  | "upcoming"
+  | "pending_receipt"
+  | "paid";
+
 export interface PayrollItem {
   id: string;
   employee_id: string;
@@ -239,6 +247,24 @@ export interface PayrollItem {
   paid_at?: string | null;
   received_at?: string | null;
   created_at: string;
+  due_status?: PayrollDueStatus;
+  overdue_days?: number;
+  due_date?: string;
+  due_cycle_start?: string;
+  due_cycle_end?: string;
+}
+
+export interface EmployeePayrollDueSummary {
+  employee_id: string;
+  employee_name: string;
+  job_title: string;
+  has_photo: boolean;
+  due_status: PayrollDueStatus;
+  overdue_days: number;
+  due_date: string;
+  cycle_start: string;
+  cycle_end: string;
+  cycle_status: EmployeePayrollCycleStatus;
 }
 
 export interface EmployeeCycleSummary {
