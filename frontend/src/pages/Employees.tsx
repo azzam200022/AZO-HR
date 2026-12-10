@@ -2,9 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Clock, Copy, Download, FileDown, FileText, KeyRound, Loader2, MapPin, Pencil, Plus, Search, Trash2, UserRoundCheck, UserRoundX } from "lucide-react";
+import { Clock, Copy, FileDown, FileText, KeyRound, Loader2, MapPin, Pencil, Plus, Search, Trash2, UserRoundCheck, UserRoundX } from "lucide-react";
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut, getApiOrigin } from "@/lib/api";
-import { useAuth } from "@/lib/auth";
 import { preparePhotoData } from "@/lib/photo-upload";
 import { errorText, fmtDate, formatIQD, shiftLabel, todayStr } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -92,8 +91,6 @@ const EMPTY_FORM: EmployeeForm = {
 
 export default function Employees() {
   const queryClient = useQueryClient();
-  const { role } = useAuth();
-  const canExportBackup = role === "manager";
   const photoInputRef = useRef<HTMLInputElement>(null);
   const { data: employees = [], isLoading } = useQuery({
     queryKey: ["employees"],
@@ -119,7 +116,6 @@ export default function Employees() {
     useState<CycleMode>("current");
   const [selectedAttendancePreviousStart, setSelectedAttendancePreviousStart] = useState("");
   const [pdfDownloading, setPdfDownloading] = useState(false);
-  const [backupExporting, setBackupExporting] = useState(false);
 
   const employeeCyclesQuery = useQuery({
     queryKey: ["employee-cycles", reportFor?.id],
@@ -250,24 +246,6 @@ export default function Employees() {
     }
   };
 
-  const handleExportBackup = async () => {
-    if (!canExportBackup || backupExporting) return;
-    setBackupExporting(true);
-    try {
-      const { exportEmployeesBackup } = await import("@/lib/employee-backup");
-      const res = await exportEmployeesBackup({ scope: "workspace", format: "xlsx" });
-      if (res.outcome === "downloaded") {
-        toast.success(`تم تنزيل النسخة الاحتياطية لبيانات الموظفين (${res.filename})`);
-      } else if (res.outcome === "shared") {
-        toast.success("تم تجهيز النسخة الاحتياطية للمشاركة أو الحفظ");
-      }
-    } catch (error) {
-      toast.error(errorText(error));
-    } finally {
-      setBackupExporting(false);
-    }
-  };
-
   const downloadReportPdf = async () => {
     if (!reportFor || !activeAttendanceReport?.cycle_start || pdfDownloading) return;
     setPdfDownloading(true);
@@ -390,28 +368,10 @@ export default function Employees() {
         description="إضافة وتحديث ملفات الموظفين ورواتبهم."
         testid="employees-title"
         action={
-          <div className="flex flex-wrap items-center gap-2">
-            {canExportBackup && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={backupExporting || isLoading}
-                onClick={() => void handleExportBackup()}
-                data-testid="export-employees-backup-btn"
-              >
-                {backupExporting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Download className="h-4 w-4" />
-                )}
-                تصدير نسخة احتياطية
-              </Button>
-            )}
-            <Button onClick={openAdd} data-testid="add-employee-btn">
-              <Plus className="h-4 w-4" />
-              إضافة موظف
-            </Button>
-          </div>
+          <Button onClick={openAdd} data-testid="add-employee-btn">
+            <Plus className="h-4 w-4" />
+            إضافة موظف
+          </Button>
         }
       />
 
