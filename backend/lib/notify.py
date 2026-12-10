@@ -280,3 +280,45 @@ async def notify_employee_product_expiry(
     except Exception as exc:
         logger.warning("Could not send product expiry reminder (%s)", type(exc).__name__)
     return True
+
+
+async def notify_manager_payroll_due_tomorrow(
+    employee: dict,
+    *,
+    cycle_start: str,
+    cycle_end: str,
+    due_date: str,
+) -> bool:
+    """Persist and push one manager alert the day before an employee's salary is due."""
+    employee_id = employee["id"]
+    employee_name = employee.get("name", "")
+    note = Notification(
+        id=f"payroll-due-tomorrow:{employee_id}:{cycle_start}",
+        kind="payroll",
+        audience="manager",
+        employee_id=employee_id,
+        employee_name=employee_name,
+        date=today_iso(),
+        at_time=now_time(),
+        message=(
+            f"الموظف {employee_name} يستحق غداً راتب دورته "
+            f"({cycle_start} إلى {cycle_end} — الاستحقاق: {due_date})."
+        ),
+    )
+    try:
+        result = await db.notifications.update_one(
+            {"id": note.id},
+            {"$setOnInsert": note.model_dump()},
+            upsert=True,
+        )
+    except Exception as exc:
+        logger.warning("Could not save payroll due reminder (%s)", type(exc).__name__)
+        return False
+
+    if result.upserted_id is None:
+        return False
+    try:
+        await send_notification(note.model_dump())
+    except Exception as exc:
+        logger.warning("Could not send payroll due reminder (%s)", type(exc).__name__)
+    return True

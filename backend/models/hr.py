@@ -316,6 +316,37 @@ class PayrollItem(BaseModel):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+PayrollDueStatus = Literal[
+    "overdue",
+    "due_today",
+    "due_tomorrow",
+    "upcoming",
+    "pending_receipt",
+    "paid",
+]
+
+
+class PayrollItemView(PayrollItem):
+    due_status: PayrollDueStatus = "upcoming"
+    overdue_days: int = 0
+    due_date: str = ""
+    due_cycle_start: str = ""
+    due_cycle_end: str = ""
+
+
+class EmployeePayrollDueSummary(BaseModel):
+    employee_id: str
+    employee_name: str
+    job_title: str = ""
+    has_photo: bool = False
+    due_status: PayrollDueStatus
+    overdue_days: int = 0
+    due_date: str = ""
+    cycle_start: str = ""
+    cycle_end: str = ""
+    cycle_status: Literal["unpaid", "draft", "pending_receipt", "paid"] = "unpaid"
+
+
 class PayrollGenerate(BaseModel):
     month: str
 
