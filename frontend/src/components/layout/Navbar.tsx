@@ -4,6 +4,8 @@ import { Link, NavLink } from "react-router-dom";
 import { format } from "date-fns";
 import { arSA } from "date-fns/locale";
 import {
+  Download,
+  Loader2,
   LogOut,
   Menu,
   MessageSquare,
@@ -12,9 +14,11 @@ import {
   Sun,
   Users,
 } from "lucide-react";
+import { toast } from "sonner";
 import EmployeeAvatar from "@/components/EmployeeAvatar";
 import { apiGet, getApiOrigin } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { errorText } from "@/lib/format";
 import type { Employee } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -48,7 +52,26 @@ export default function Navbar() {
   });
   const [now, setNow] = useState(() => new Date());
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [backupExporting, setBackupExporting] = useState(false);
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
+
+  const handleExportBackup = async () => {
+    if (role !== "manager" || backupExporting) return;
+    setBackupExporting(true);
+    try {
+      const { exportEmployeesBackup } = await import("@/lib/employee-backup");
+      const res = await exportEmployeesBackup({ scope: "workspace", format: "xlsx" });
+      if (res.outcome === "downloaded") {
+        toast.success(`تم تنزيل النسخة الاحتياطية لبيانات الموظفين (${res.filename})`);
+      } else if (res.outcome === "shared") {
+        toast.success("تم تجهيز النسخة الاحتياطية للمشاركة أو الحفظ");
+      }
+    } catch (error) {
+      toast.error(errorText(error));
+    } finally {
+      setBackupExporting(false);
+    }
+  };
   const touchStart = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -290,6 +313,29 @@ export default function Navbar() {
                   )}
                 </NavLink>
               ))}
+              <div className="mt-2 border-t border-slate-100 pt-2">
+                <button
+                  type="button"
+                  disabled={backupExporting}
+                  onClick={() => void handleExportBackup()}
+                  data-testid="export-employees-backup-btn"
+                  className="flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-start text-sm font-semibold text-slate-700 transition-colors hover:bg-teal-50 hover:text-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700">
+                    {backupExporting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Download className="h-4 w-4" />
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">تصدير نسخة احتياطية</span>
+                    <span className="block truncate text-[11px] font-normal text-slate-500">
+                      تصدير بيانات الموظفين والرواتب
+                    </span>
+                  </span>
+                </button>
+              </div>
               <EmployeeLocationStatus open={drawerOpen} />
             </nav>
             <div className="border-t border-slate-100 px-5 py-4 text-[11px] text-slate-400">
