@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Link } from "react-router-dom";
 import { CheckCircle2, Clock3, Fingerprint, LogOut, MapPin, ScanFace } from "lucide-react";
 import { apiGet, apiPost } from "@/lib/api";
+import { startFrontCameraStream } from "@/lib/face-recognition";
 import { findOpenOvernightRecord } from "@/lib/overnight-attendance";
 import {
   getBackgroundLocationStatus,
@@ -159,6 +160,7 @@ export default function MyAttendance() {
 
   const [now, setNow] = useState(() => Date.now());
   const [faceVerifyOpen, setFaceVerifyOpen] = useState(false);
+  const [faceVerifyStreamPromise, setFaceVerifyStreamPromise] = useState<Promise<MediaStream> | null>(null);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
@@ -403,6 +405,7 @@ export default function MyAttendance() {
                     toast.error("فعّل «تتبع الموقع أثناء الدوام» من ملفك الشخصي قبل تسجيل الحضور.");
                     return;
                   }
+                  setFaceVerifyStreamPromise(startFrontCameraStream());
                   setFaceVerifyOpen(true);
                 }}
                 disabled={
@@ -775,8 +778,12 @@ export default function MyAttendance() {
           <FaceCameraDialog
         mode="verify"
         open={faceVerifyOpen}
-        onOpenChange={setFaceVerifyOpen}
+        onOpenChange={(open) => {
+          setFaceVerifyOpen(open);
+          if (!open) setFaceVerifyStreamPromise(null);
+        }}
         employeeName={me?.name}
+        initialStreamPromise={faceVerifyStreamPromise}
         onVerified={(descriptor) => checkInMutation.mutate(descriptor)}
       />
     </FadeIn>

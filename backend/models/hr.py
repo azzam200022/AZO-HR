@@ -91,6 +91,7 @@ class EmployeeCreate(BaseModel):
     grace_minutes: int = Field(default=5, ge=0)
     monthly_leave_quota: int = Field(default=2, ge=0)
     payroll_cycle_start: str = ""
+    face_descriptor: list[float] | None = None
 
     @field_validator("work_days")
     @classmethod
@@ -137,6 +138,8 @@ class EmployeeUpdate(BaseModel):
     monthly_leave_quota: int | None = Field(default=None, ge=0)
     payroll_cycle_start: str | None = None
     can_login: bool | None = None
+    face_descriptor: list[float] | None = None
+    clear_face_descriptor: bool | None = None
 
     @field_validator("email")
     @classmethod

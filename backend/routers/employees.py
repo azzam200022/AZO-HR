@@ -116,12 +116,15 @@ async def create_employee(payload: EmployeeCreate):
     """Create an employee with a login code and, optionally, email/password access."""
     if payload.password and not payload.email.strip():
         raise HTTPException(status_code=400, detail="أضف بريداً إلكترونياً للموظف أولاً")
-    employee_data = payload.model_dump(exclude={"photo_data", "password"})
+    employee_data = payload.model_dump(exclude={"photo_data", "password", "face_descriptor"})
     employee = Employee(**employee_data)
     employee_doc = employee.model_dump()
     employee_doc["photo_data"] = payload.photo_data
     if payload.password:
         employee_doc["password_hash"] = hash_password(payload.password)
+    if payload.face_descriptor is not None:
+        employee_doc["face_descriptor"] = validate_face_descriptor(payload.face_descriptor)
+        employee_doc["face_enrolled_at"] = utcnow()
 
     while True:
         employee.access_code = new_access_code()
@@ -215,9 +218,24 @@ async def delete_employee_face_descriptor(employee_id: str):
 
 @router.put("/{employee_id}", response_model=Employee)
 async def update_employee(employee_id: str, payload: EmployeeUpdate):
-    updates = payload.model_dump(exclude_none=True)
+    updates = payload.model_dump(
+        exclude_none=True, exclude={"face_descriptor", "clear_face_descriptor"}
+    )
+    unset_fields: dict[str, str] = {}
+    if payload.face_descriptor is not None:
+        updates["face_descriptor"] = validate_face_descriptor(payload.face_descriptor)
+        updates["face_enrolled_at"] = utcnow()
+    elif payload.clear_face_descriptor:
+        unset_fields = {"face_descriptor": "", "face_enrolled_at": ""}
+
+    update_op: dict[str, dict] = {}
     if updates:
-        result = await db.employees.update_one({"id": employee_id}, {"$set": updates})
+        update_op["$set"] = updates
+    if unset_fields:
+        update_op["$unset"] = unset_fields
+
+    if update_op:
+        result = await db.employees.update_one({"id": employee_id}, update_op)
         if result.matched_count == 0:
             raise HTTPException(status_code=404, detail="الموظف غير موجود")
     doc = await _get_employee_or_404(employee_id)

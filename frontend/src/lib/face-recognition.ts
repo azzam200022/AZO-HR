@@ -1,5 +1,7 @@
 export const FACE_DESCRIPTOR_LENGTH = 128;
 export const FACE_MATCH_THRESHOLD = 0.55;
+const CAMERA_OPEN_TIMEOUT_MS = 15_000;
+const MODEL_LOAD_TIMEOUT_MS = 35_000;
 
 type FaceApiModule = typeof import("face-api.js");
 
@@ -10,6 +12,24 @@ export function getFaceModelsBaseUrl(baseUrl: string = import.meta.env.BASE_URL 
   const normalized = baseUrl.trim() || "/";
   const prefix = normalized.endsWith("/") ? normalized : `${normalized}/`;
   return `${prefix}models`;
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, timeoutMessage: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error(timeoutMessage));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        window.clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 export function isValidFaceDescriptor(value: unknown): value is number[] {
@@ -50,23 +70,48 @@ export function isFaceMatch(
 
 async function getFaceApi(): Promise<FaceApiModule> {
   if (!faceApiPromise) {
-    faceApiPromise = import("face-api.js");
+    faceApiPromise = import("face-api.js").catch((error) => {
+      faceApiPromise = null;
+      throw error;
+    });
   }
   return faceApiPromise;
 }
 
+async function loadAllFaceNets(faceapi: FaceApiModule, modelUrl: string): Promise<void> {
+  await Promise.all([
+    faceapi.nets.tinyFaceDetector.loadFromUri(modelUrl),
+    faceapi.nets.faceLandmark68Net.loadFromUri(modelUrl),
+    faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl),
+  ]);
+}
+
 export async function loadFaceModels(baseUrl?: string): Promise<FaceApiModule> {
   if (!modelsLoadPromise) {
-    modelsLoadPromise = (async () => {
-      const faceapi = await getFaceApi();
-      const modelUrl = getFaceModelsBaseUrl(baseUrl);
-      await Promise.all([
-        faceapi.nets.tinyFaceDetector.loadFromUri(modelUrl),
-        faceapi.nets.faceLandmark68Net.loadFromUri(modelUrl),
-        faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl),
-      ]);
-      return faceapi;
-    })().catch((error) => {
+    modelsLoadPromise = withTimeout(
+      (async () => {
+        const faceapi = await getFaceApi();
+        const modelUrl = getFaceModelsBaseUrl(baseUrl);
+        try {
+          await loadAllFaceNets(faceapi, modelUrl);
+        } catch (firstError) {
+          // Some older mobile WebViews fail initializing WebGL tensors; fall back to CPU backend cleanly.
+          try {
+            if (faceapi.tf.getBackend() !== "cpu") {
+              faceapi.tf.setBackend("cpu");
+              await loadAllFaceNets(faceapi, modelUrl);
+            } else {
+              throw firstError;
+            }
+          } catch {
+            throw new Error("تعذّر تحميل نماذج بصمة الوجه — تحقق من اتصال الإنترنت ثم أعد المحاولة.");
+          }
+        }
+        return faceapi;
+      })(),
+      MODEL_LOAD_TIMEOUT_MS,
+      "استغرق تجهيز نماذج بصمة الوجه وقتاً طويلاً — تحقق من الاتصال ثم أعد المحاولة.",
+    ).catch((error) => {
       modelsLoadPromise = null;
       throw error;
     });
@@ -104,18 +149,42 @@ export async function openFrontCameraStream(): Promise<MediaStream> {
   if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
     throw new Error("المتصفح أو الجهاز لا يدعم فتح الكاميرا للتحقق من بصمة الوجه.");
   }
+
+  const requestStream = async (): Promise<MediaStream> => {
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: { ideal: "user" },
+        },
+      });
+    } catch (error) {
+      const name =
+        typeof error === "object" && error !== null && "name" in error
+          ? String((error as { name?: unknown }).name ?? "")
+          : "";
+      if (name === "OverconstrainedError") {
+        return await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+      }
+      throw error;
+    }
+  };
+
   try {
-    return await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: {
-        facingMode: { ideal: "user" },
-        width: { ideal: 640 },
-        height: { ideal: 480 },
-      },
-    });
+    return await withTimeout(
+      requestStream(),
+      CAMERA_OPEN_TIMEOUT_MS,
+      "انتهت مهلة تشغيل الكاميرا — تأكد من منح صلاحية الكاميرا وإغلاق أي تطبيق يستخدمها ثم أعد المحاولة.",
+    );
   } catch (error) {
     throw new Error(cameraErrorToArabic(error));
   }
+}
+
+export function startFrontCameraStream(): Promise<MediaStream> {
+  const promise = openFrontCameraStream();
+  promise.catch(() => undefined);
+  return promise;
 }
 
 export function stopCameraStream(stream: MediaStream | null | undefined): void {

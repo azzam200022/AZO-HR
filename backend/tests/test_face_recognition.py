@@ -13,7 +13,7 @@ from lib.face_recognition import (
     validate_face_descriptor,
     verify_employee_face,
 )
-from models.hr import FaceDescriptorPayload, SelfPunch
+from models.hr import EmployeeCreate, EmployeeUpdate, FaceDescriptorPayload, SelfPunch
 
 
 def _sample_descriptor(base: float = 0.1) -> list[float]:
@@ -194,3 +194,49 @@ async def test_me_face_descriptor_and_check_in_verification(monkeypatch):
     )
     assert called_punch["employee_id"] == "emp-1"
     assert result["id"] == "att-1"
+
+
+
+@pytest.mark.asyncio
+async def test_create_and_update_employee_with_face_descriptor(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://localhost:27017")
+    monkeypatch.setenv("DB_NAME", "face_recognition_test")
+    from pymongo.errors import DuplicateKeyError
+    from routers import employees
+
+    class _CreateEmployees(_MemoryEmployees):
+        async def insert_one(self, document):
+            if any(d.get("access_code") == document.get("access_code") for d in self.docs):
+                raise DuplicateKeyError("dup", details={"keyPattern": {"access_code": 1}})
+            self.docs.append(deepcopy(document))
+            return SimpleNamespace(inserted_id=document["id"])
+
+    collection = _CreateEmployees([])
+    monkeypatch.setattr(employees, "db", SimpleNamespace(employees=collection))
+
+    descriptor = _sample_descriptor(0.14)
+    created = await employees.create_employee(
+        EmployeeCreate(
+            name="سارة كريم",
+            job_title="مصممة",
+            base_salary=900,
+            hire_date="2026-11-01",
+            face_descriptor=descriptor,
+        )
+    )
+    assert created.has_face_descriptor is True
+    assert created.face_enrolled_at is not None
+    assert collection.docs[0]["face_descriptor"] == descriptor
+
+    updated_desc = _sample_descriptor(0.22)
+    updated = await employees.update_employee(
+        created.id, EmployeeUpdate(face_descriptor=updated_desc)
+    )
+    assert updated.has_face_descriptor is True
+    assert collection.docs[0]["face_descriptor"] == updated_desc
+
+    cleared = await employees.update_employee(
+        created.id, EmployeeUpdate(clear_face_descriptor=True)
+    )
+    assert cleared.has_face_descriptor is False
+    assert "face_descriptor" not in collection.docs[0]

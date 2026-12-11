@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Clock, Copy, FileDown, FileText, KeyRound, Loader2, MapPin, Pencil, Plus, ScanFace, Search, Trash2, UserRoundCheck, UserRoundX } from "lucide-react";
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut, getApiOrigin } from "@/lib/api";
+import { startFrontCameraStream } from "@/lib/face-recognition";
 import { preparePhotoData } from "@/lib/photo-upload";
 import { errorText, fmtDate, formatIQD, shiftLabel, todayStr } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -68,6 +69,8 @@ interface EmployeeForm {
   grace_minutes: string;
   monthly_leave_quota: string;
   payroll_cycle_start: string;
+  face_descriptor: number[] | null;
+  clear_face_descriptor: boolean;
 }
 
 const EMPTY_FORM: EmployeeForm = {
@@ -88,6 +91,8 @@ const EMPTY_FORM: EmployeeForm = {
   grace_minutes: "5",
   monthly_leave_quota: "2",
   payroll_cycle_start: "",
+  face_descriptor: null,
+  clear_face_descriptor: false,
 };
 
 export default function Employees() {
@@ -111,6 +116,9 @@ export default function Employees() {
   const [deleting, setDeleting] = useState<Employee | null>(null);
   const [reportFor, setReportFor] = useState<Employee | null>(null);
   const [faceEnrollFor, setFaceEnrollFor] = useState<Employee | null>(null);
+  const [faceEnrollStreamPromise, setFaceEnrollStreamPromise] = useState<Promise<MediaStream> | null>(null);
+  const [formFaceCaptureOpen, setFormFaceCaptureOpen] = useState(false);
+  const [formFaceStreamPromise, setFormFaceStreamPromise] = useState<Promise<MediaStream> | null>(null);
   const [selectedAdjustmentsCycle, setSelectedAdjustmentsCycle] =
     useState<CycleMode>("current");
   const [selectedPreviousStart, setSelectedPreviousStart] = useState("");
@@ -185,10 +193,11 @@ export default function Employees() {
           throw new Error("كلمة المرور يجب أن تكون 6 أحرف على الأقل");
         }
       }
-      const { password, ...employeeFields } = payload;
+      const { password, clear_face_descriptor, ...employeeFields } = payload;
       const body = {
         ...employeeFields,
         photo_data: payload.photo_data ?? undefined,
+        face_descriptor: payload.face_descriptor ?? undefined,
         base_salary: Number(payload.base_salary) || 0,
         allowances: Number(payload.allowances) || 0,
         monthly_leave_quota: Number(payload.monthly_leave_quota) || 0,
@@ -196,7 +205,10 @@ export default function Employees() {
         payroll_cycle_start: payload.payroll_cycle_start || "",
       };
       return editing
-        ? apiPut<Employee>(`/employees/${editing.id}`, body)
+        ? apiPut<Employee>(`/employees/${editing.id}`, {
+            ...body,
+            ...(clear_face_descriptor && !payload.face_descriptor ? { clear_face_descriptor: true } : {}),
+          })
         : apiPost<Employee>("/employees", { ...body, password });
     },
     onSuccess: () => {
@@ -315,6 +327,8 @@ export default function Employees() {
       grace_minutes: String(emp.grace_minutes),
       monthly_leave_quota: String(emp.monthly_leave_quota),
       payroll_cycle_start: emp.payroll_cycle_start,
+      face_descriptor: null,
+      clear_face_descriptor: false,
     });
     setDialogOpen(true);
   };
@@ -573,7 +587,10 @@ export default function Employees() {
                         size="icon-sm"
                         variant="ghost"
                         className={emp.has_face_descriptor ? "text-teal-700 hover:text-teal-800" : "text-slate-500"}
-                        onClick={() => setFaceEnrollFor(emp)}
+                        onClick={() => {
+                          setFaceEnrollStreamPromise(startFrontCameraStream());
+                          setFaceEnrollFor(emp);
+                        }}
                         data-testid={`enroll-face-btn-${emp.id}`}
                         title={emp.has_face_descriptor ? "تحديث بصمة الوجه" : "تسجيل بصمة الوجه"}
                       >
@@ -682,6 +699,69 @@ export default function Employees() {
                   <p className="text-xs leading-relaxed text-slate-500">
                     JPG أو PNG أو WebP. تُضغط الصورة تلقائياً لتناسب سجل الموظف.
                   </p>
+                </div>
+              </div>
+            </div>
+            <div className="space-y-2 sm:col-span-2" data-testid="employee-form-face-section">
+              <Label>بصمة الوجه (للتحقق عند تسجيل الحضور)</Label>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                <div className="min-w-0 space-y-1">
+                  {form.face_descriptor ? (
+                    <StatusBadge
+                      tone="green"
+                      label="تم التقاط بصمة الوجه (جاهزة للحفظ)"
+                      testid="employee-form-face-status"
+                    />
+                  ) : editing?.has_face_descriptor && !form.clear_face_descriptor ? (
+                    <StatusBadge
+                      tone="green"
+                      label="مسجّلة مسبقاً"
+                      testid="employee-form-face-status"
+                    />
+                  ) : (
+                    <StatusBadge
+                      tone="amber"
+                      label="غير مسجلة"
+                      testid="employee-form-face-status"
+                    />
+                  )}
+                  <p className="text-xs text-slate-500">
+                    التقط ملامح وجه الموظف عبر الكاميرا ليتمكن من تسجيل الحضور ببصمة الوجه.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100"
+                    onClick={() => {
+                      setFormFaceStreamPromise(startFrontCameraStream());
+                      setFormFaceCaptureOpen(true);
+                    }}
+                    data-testid="employee-form-face-btn"
+                  >
+                    <ScanFace className="h-4 w-4" />
+                    تسجيل بصمة الوجه
+                  </Button>
+                  {(form.face_descriptor || (editing?.has_face_descriptor && !form.clear_face_descriptor)) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                      onClick={() =>
+                        setForm((current) => ({
+                          ...current,
+                          face_descriptor: null,
+                          clear_face_descriptor: Boolean(editing?.has_face_descriptor),
+                        }))
+                      }
+                      data-testid="employee-form-face-clear-btn"
+                    >
+                      إزالة البصمة
+                    </Button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1047,7 +1127,10 @@ export default function Employees() {
                   size="sm"
                   variant="outline"
                   className="border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100"
-                  onClick={() => setFaceEnrollFor(reportFor)}
+                  onClick={() => {
+                    setFaceEnrollStreamPromise(startFrontCameraStream());
+                    setFaceEnrollFor(reportFor);
+                  }}
                   data-testid={`enroll-face-details-btn-${reportFor.id}`}
                 >
                   <ScanFace className="h-4 w-4" />
@@ -1185,11 +1268,36 @@ export default function Employees() {
       <FaceCameraDialog
         mode="enroll"
         open={faceEnrollFor !== null}
-        onOpenChange={(open) => !open && setFaceEnrollFor(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setFaceEnrollFor(null);
+            setFaceEnrollStreamPromise(null);
+          }
+        }}
         employee={faceEnrollFor}
+        initialStreamPromise={faceEnrollStreamPromise}
         onEnrolled={(updated) => {
           setFaceEnrollFor(null);
+          setFaceEnrollStreamPromise(null);
           setReportFor((current) => (current?.id === updated.id ? updated : current));
+        }}
+      />
+
+      <FaceCameraDialog
+        mode="capture"
+        open={formFaceCaptureOpen}
+        onOpenChange={(open) => {
+          setFormFaceCaptureOpen(open);
+          if (!open) setFormFaceStreamPromise(null);
+        }}
+        employeeName={form.name.trim() || editing?.name || "موظف جديد"}
+        initialStreamPromise={formFaceStreamPromise}
+        onCaptured={(descriptor) => {
+          setForm((current) => ({
+            ...current,
+            face_descriptor: descriptor,
+            clear_face_descriptor: false,
+          }));
         }}
       />
 
