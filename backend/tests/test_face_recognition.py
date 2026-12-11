@@ -1,4 +1,5 @@
 from copy import deepcopy
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -107,6 +108,7 @@ async def test_manager_save_and_delete_face_descriptor_endpoints(monkeypatch):
                 "base_salary": 1000,
                 "allowances": 0,
                 "status": "active",
+                "created_at": datetime.now(timezone.utc),
             }
         ]
     )

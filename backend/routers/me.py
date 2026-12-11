@@ -15,8 +15,8 @@ from fastapi.responses import Response
 from pymongo.errors import DuplicateKeyError
 
 from lib.auth import Principal, hash_password, require_employee, verify_password
-from lib.employee_photo import employee_photo_response
-from lib.face_recognition import verify_employee_face, product_photo_response
+from lib.employee_photo import employee_photo_response, product_photo_response
+from lib.face_recognition import verify_employee_face
 from lib.attendance_calendar import daily_attendance_records
 from lib.cycle import cycle_label, employee_pay_cycles, resolve_cycle_bounds
 from lib.dates import aware, current_month, now_time, now_utc, today_iso
