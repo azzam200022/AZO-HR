@@ -334,6 +334,7 @@ export default function MyAttendance() {
       return apiPost<AttendanceRecord>("/me/check-in", {
         ...(coords ?? {}),
         face_descriptor: faceDescriptor,
+        liveness_verified: true,
       });
     },
     onSuccess: () => {
@@ -351,7 +352,52 @@ export default function MyAttendance() {
   });
 
   const checkOutMutation = useMutation({
-    mutationFn: () => apiPost<AttendanceRecord>("/me/check-out"),
+    // Enforce site presence on manual check-out to prevent overtime fraud outside the work site.
+    mutationFn: async () => {
+      let coords: {
+        lat: number;
+        lng: number;
+        accuracy_m: number;
+        location_timestamp_ms: number;
+      } | null = null;
+      if (myLocation) {
+        if (!window.isSecureContext) {
+          throw new Error("تحديد الموقع يتطلب فتح مواردي عبر اتصال آمن HTTPS.");
+        }
+        if (!navigator.geolocation) {
+          throw new Error("المتصفح لا يدعم تحديد الموقع — لا يمكن تسجيل الانصراف خارج موقع العمل");
+        }
+        coords = await new Promise<{
+          lat: number;
+          lng: number;
+          accuracy_m: number;
+          location_timestamp_ms: number;
+        }>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              if (!isFreshBrowserLocationFix(pos.timestamp)) {
+                reject(new Error("إشارة الموقع قديمة — أعد محاولة تسجيل الانصراف."));
+                return;
+              }
+              resolve({
+                lat: pos.coords.latitude,
+                lng: pos.coords.longitude,
+                accuracy_m: pos.coords.accuracy,
+                location_timestamp_ms: pos.timestamp,
+              });
+            },
+            (error) => {
+              const message = supportsBackgroundLocation()
+                ? "تعذر تحديد موقعك في تطبيق الهاتف. تحقق من إذن الموقع وخدمات الموقع ثم أعد المحاولة."
+                : browserLocationErrorMessage(error.code);
+              reject(new Error(message));
+            },
+            { enableHighAccuracy: true, timeout: 12_000, maximumAge: 0 },
+          );
+        });
+      }
+      return apiPost<AttendanceRecord>("/me/check-out", coords ?? {});
+    },
     onSuccess: () => {
       void stopBackgroundLocationTracking(false);
       invalidate();
@@ -378,7 +424,7 @@ export default function MyAttendance() {
           <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-teal-200" data-testid="my-work-location">
             <MapPin className="h-3.5 w-3.5" />
             {myLocation
-              ? `${myLocation.name} — الحضور مسموح ضمن ${myLocation.radius_m} متراً`
+              ? `${myLocation.name} — الحضور والانصراف مسموحان ضمن ${myLocation.radius_m} متراً`
               : "بدون تقييد جغرافي للحضور"}
           </p>
           {shift && (

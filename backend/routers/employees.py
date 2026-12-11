@@ -12,7 +12,11 @@ from lib.dates import aware, today_iso
 from lib.db import db, raw_db
 from lib.employee_backup import backup_http_response
 from lib.employee_photo import employee_photo_response
-from lib.face_recognition import validate_face_descriptor
+from lib.face_recognition import (
+    ensure_unique_employee_face,
+    require_liveness_verified,
+    validate_face_descriptor,
+)
 from lib.reports import build_report
 from models.auth import AccessCodeResult, SetPasswordPayload
 from models.hr import (
@@ -116,14 +120,19 @@ async def create_employee(payload: EmployeeCreate):
     """Create an employee with a login code and, optionally, email/password access."""
     if payload.password and not payload.email.strip():
         raise HTTPException(status_code=400, detail="أضف بريداً إلكترونياً للموظف أولاً")
-    employee_data = payload.model_dump(exclude={"photo_data", "password", "face_descriptor"})
+    employee_data = payload.model_dump(
+        exclude={"photo_data", "password", "face_descriptor", "liveness_verified"}
+    )
     employee = Employee(**employee_data)
     employee_doc = employee.model_dump()
     employee_doc["photo_data"] = payload.photo_data
     if payload.password:
         employee_doc["password_hash"] = hash_password(payload.password)
     if payload.face_descriptor is not None:
-        employee_doc["face_descriptor"] = validate_face_descriptor(payload.face_descriptor)
+        require_liveness_verified(payload.liveness_verified)
+        clean_descriptor = validate_face_descriptor(payload.face_descriptor)
+        await ensure_unique_employee_face(db, clean_descriptor)
+        employee_doc["face_descriptor"] = clean_descriptor
         employee_doc["face_enrolled_at"] = utcnow()
 
     while True:
@@ -193,9 +202,11 @@ async def set_employee_password(employee_id: str, payload: SetPasswordPayload):
 
 @router.post("/{employee_id}/face-descriptor", response_model=Employee)
 async def save_employee_face_descriptor(employee_id: str, payload: FaceDescriptorPayload):
-    """Save or update an employee's 128-d face-api.js descriptor."""
+    """Save or replace an employee's single 128-d face-api.js descriptor."""
     await _get_employee_or_404(employee_id)
+    require_liveness_verified(payload.liveness_verified)
     descriptor = validate_face_descriptor(payload.descriptor)
+    await ensure_unique_employee_face(db, descriptor, exclude_employee_id=employee_id)
     await db.employees.update_one(
         {"id": employee_id},
         {"$set": {"face_descriptor": descriptor, "face_enrolled_at": utcnow()}},
@@ -219,11 +230,17 @@ async def delete_employee_face_descriptor(employee_id: str):
 @router.put("/{employee_id}", response_model=Employee)
 async def update_employee(employee_id: str, payload: EmployeeUpdate):
     updates = payload.model_dump(
-        exclude_none=True, exclude={"face_descriptor", "clear_face_descriptor"}
+        exclude_none=True,
+        exclude={"face_descriptor", "clear_face_descriptor", "liveness_verified"},
     )
     unset_fields: dict[str, str] = {}
     if payload.face_descriptor is not None:
-        updates["face_descriptor"] = validate_face_descriptor(payload.face_descriptor)
+        require_liveness_verified(payload.liveness_verified)
+        clean_descriptor = validate_face_descriptor(payload.face_descriptor)
+        await ensure_unique_employee_face(
+            db, clean_descriptor, exclude_employee_id=employee_id
+        )
+        updates["face_descriptor"] = clean_descriptor
         updates["face_enrolled_at"] = utcnow()
     elif payload.clear_face_descriptor:
         unset_fields = {"face_descriptor": "", "face_enrolled_at": ""}

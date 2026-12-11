@@ -198,6 +198,7 @@ export default function Employees() {
         ...employeeFields,
         photo_data: payload.photo_data ?? undefined,
         face_descriptor: payload.face_descriptor ?? undefined,
+        ...(payload.face_descriptor ? { liveness_verified: true } : {}),
         base_salary: Number(payload.base_salary) || 0,
         allowances: Number(payload.allowances) || 0,
         monthly_leave_quota: Number(payload.monthly_leave_quota) || 0,
@@ -703,7 +704,7 @@ export default function Employees() {
               </div>
             </div>
             <div className="space-y-2 sm:col-span-2" data-testid="employee-form-face-section">
-              <Label>بصمة الوجه (للتحقق عند تسجيل الحضور)</Label>
+              <Label>بصمة الوجه (بصمة واحدة فقط لكل موظف)</Label>
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
                 <div className="min-w-0 space-y-1">
                   {form.face_descriptor ? (
@@ -715,7 +716,7 @@ export default function Employees() {
                   ) : editing?.has_face_descriptor && !form.clear_face_descriptor ? (
                     <StatusBadge
                       tone="green"
-                      label="مسجّلة مسبقاً"
+                      label="بصمة واحدة مسجّلة"
                       testid="employee-form-face-status"
                     />
                   ) : (
@@ -726,7 +727,7 @@ export default function Employees() {
                     />
                   )}
                   <p className="text-xs text-slate-500">
-                    التقط ملامح وجه الموظف عبر الكاميرا ليتمكن من تسجيل الحضور ببصمة الوجه.
+                    تُلتقط ملامح وجه الموظف تلقائياً مع التحقق من الحيوية (لكل موظف بصمة وجه واحدة).
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -1117,7 +1118,7 @@ export default function Employees() {
                   <div className="mt-1 flex items-center gap-2">
                     <StatusBadge
                       tone={reportFor.has_face_descriptor ? "green" : "amber"}
-                      label={reportFor.has_face_descriptor ? "مسجّلة" : "غير مسجلة"}
+                      label={reportFor.has_face_descriptor ? "بصمة واحدة مسجّلة" : "غير مسجلة"}
                       testid={`employee-face-status-${reportFor.id}`}
                     />
                   </div>

@@ -132,13 +132,15 @@ def _enforce_geofence(
     accuracy_m: float | None = None,
     require_accuracy: bool = False,
     max_accuracy_m: float | None = None,
+    action_label: str = "الحضور",
+    outside_detail: str | None = None,
 ) -> float | None:
     if not location_doc:
         return None
     if lat is None or lng is None:
         raise HTTPException(
             status_code=400,
-            detail="تسجيل الحضور يتطلب تحديد موقعك الجغرافي — فعّل صلاحية الموقع في المتصفح",
+            detail=f"تسجيل {action_label} يتطلب تحديد موقعك الجغرافي — فعّل صلاحية الموقع في المتصفح",
         )
     distance = haversine_m(
         lat, lng, location_doc["latitude"], location_doc["longitude"]
@@ -159,7 +161,7 @@ def _enforce_geofence(
             if max_accuracy_m is not None:
                 detail = (
                     "تعذّر تأكيد وجودك ضمن نطاق موقع العمل بدقة الموقع الحالية؛ "
-                    f"الحد الأقصى لدقة الموقع لتسجيل الحضور {max_accuracy_m:g} مترًا. "
+                    f"الحد الأقصى لدقة الموقع لتسجيل {action_label} {max_accuracy_m:g} مترًا. "
                     "اقترب من الموقع أو أعد المحاولة من مكان مفتوح."
                 )
             else:
@@ -170,9 +172,10 @@ def _enforce_geofence(
     if not inside:
         raise HTTPException(
             status_code=403,
-            detail=(
+            detail=outside_detail
+            or (
                 f"أنت خارج نطاق موقع العمل «{location_doc['name']}» — "
-                f"الحضور مسموح فقط ضمن {allowed} متراً منه"
+                f"{action_label} مسموح فقط ضمن {allowed} متراً منه"
             ),
         )
     return distance
@@ -367,7 +370,17 @@ def _open_interval(
     return interval
 
 
-async def punch_out(employee_id: str, *, notify_manager: bool = True) -> dict:
+async def punch_out(
+    employee_id: str,
+    *,
+    lat: float | None = None,
+    lng: float | None = None,
+    accuracy_m: float | None = None,
+    enforce_geofence: bool = False,
+    require_accuracy: bool = False,
+    max_accuracy_m: float | None = None,
+    notify_manager: bool = True,
+) -> dict:
     work_date = today_iso()
     employee = await db.employees.find_one({"id": employee_id})
     shift_start, shift_end, _grace = employee_shift(employee or {})
@@ -378,6 +391,24 @@ async def punch_out(employee_id: str, *, notify_manager: bool = True) -> dict:
         raise HTTPException(status_code=404, detail="لا يوجد تسجيل حضور لهذا اليوم")
     if doc.get("check_out"):
         raise HTTPException(status_code=409, detail="تم تسجيل الانصراف مسبقاً")
+    if enforce_geofence and employee:
+        location_doc = await _employee_location(employee)
+        if location_doc:
+            allowed = location_doc.get("radius_m", 150)
+            _enforce_geofence(
+                location_doc,
+                lat,
+                lng,
+                accuracy_m=accuracy_m,
+                require_accuracy=require_accuracy,
+                max_accuracy_m=max_accuracy_m,
+                action_label="الانصراف",
+                outside_detail=(
+                    f"أنت خارج نطاق موقع العمل «{location_doc['name']}» — "
+                    "تم رفض تسجيل الانصراف خارج موقع العمل لمنع احتساب ساعات عمل إضافية "
+                    f"(النطاق المسموح {allowed} متراً)."
+                ),
+            )
     checkout_local = now_local()
     now = checkout_local.strftime("%H:%M")
     updates = {

@@ -20,9 +20,36 @@ def _sample_descriptor(base: float = 0.1) -> list[float]:
     return [round(base + ((idx % 7) * 0.01), 6) for idx in range(128)]
 
 
+class _MemoryCursor:
+    def __init__(self, docs):
+        self._docs = [deepcopy(d) for d in docs]
+
+    async def to_list(self, limit=None):
+        if limit is None:
+            return [deepcopy(d) for d in self._docs]
+        return [deepcopy(d) for d in self._docs[:limit]]
+
+
 class _MemoryEmployees:
     def __init__(self, docs):
         self.docs = [deepcopy(d) for d in docs]
+
+    def find(self, query=None):
+        query = query or {}
+        matched = []
+        for doc in self.docs:
+            ok = True
+            for key, cond in query.items():
+                if isinstance(cond, dict):
+                    if cond.get("$exists") and key not in doc:
+                        ok = False
+                    if "$ne" in cond and doc.get(key) == cond["$ne"]:
+                        ok = False
+                elif doc.get(key) != cond:
+                    ok = False
+            if ok:
+                matched.append(doc)
+        return _MemoryCursor(matched)
 
     async def find_one(self, query):
         for doc in self.docs:
@@ -240,3 +267,106 @@ async def test_create_and_update_employee_with_face_descriptor(monkeypatch):
     )
     assert cleared.has_face_descriptor is False
     assert "face_descriptor" not in collection.docs[0]
+
+
+
+def test_verify_employee_face_rejects_unverified_liveness():
+    enrolled = _sample_descriptor(0.1)
+    employee = {"id": "emp-1", "face_descriptor": enrolled}
+    with pytest.raises(HTTPException) as err:
+        verify_employee_face(employee, enrolled, liveness_verified=False)
+    assert err.value.status_code == 403
+    assert "حيوية" in err.value.detail
+
+
+@pytest.mark.asyncio
+async def test_unique_face_per_employee_and_liveness_on_enrollment(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://localhost:27017")
+    monkeypatch.setenv("DB_NAME", "face_recognition_test")
+    from pymongo.errors import DuplicateKeyError
+    from routers import employees
+
+    class _CreateEmployees(_MemoryEmployees):
+        async def insert_one(self, document):
+            if any(d.get("access_code") == document.get("access_code") for d in self.docs):
+                raise DuplicateKeyError("dup", details={"keyPattern": {"access_code": 1}})
+            self.docs.append(deepcopy(document))
+            return SimpleNamespace(inserted_id=document["id"])
+
+    face_a = _sample_descriptor(0.14)
+    face_b = _sample_descriptor(-0.25)
+    collection = _CreateEmployees(
+        [
+            {
+                "id": "emp-1",
+                "name": "أحمد علي",
+                "job_title": "مهندس",
+                "hire_date": "2026-10-01",
+                "base_salary": 1000,
+                "allowances": 0,
+                "status": "active",
+                "face_descriptor": face_a,
+                "created_at": datetime.now(timezone.utc),
+            },
+            {
+                "id": "emp-2",
+                "name": "زيد سالم",
+                "job_title": "محاسب",
+                "hire_date": "2026-10-02",
+                "base_salary": 1000,
+                "allowances": 0,
+                "status": "active",
+                "created_at": datetime.now(timezone.utc),
+            },
+        ]
+    )
+    monkeypatch.setattr(employees, "db", SimpleNamespace(employees=collection))
+
+    # Reject static/spoofed enrollment
+    with pytest.raises(HTTPException) as spoof_err:
+        await employees.save_employee_face_descriptor(
+            "emp-2", FaceDescriptorPayload(descriptor=face_b, liveness_verified=False)
+        )
+    assert spoof_err.value.status_code == 403
+    assert "حيوية" in spoof_err.value.detail
+
+    # Reject enrolling emp-1's face onto emp-2 (one unique face per employee)
+    with pytest.raises(HTTPException) as dup_enroll_err:
+        await employees.save_employee_face_descriptor(
+            "emp-2", FaceDescriptorPayload(descriptor=[v + 0.004 for v in face_a])
+        )
+    assert dup_enroll_err.value.status_code == 409
+    assert "لكل موظف بصمة وجه واحدة" in dup_enroll_err.value.detail
+
+    # Reject creating a new employee with an existing employee's face
+    with pytest.raises(HTTPException) as dup_create_err:
+        await employees.create_employee(
+            EmployeeCreate(
+                name="سارة كريم",
+                job_title="مصممة",
+                base_salary=900,
+                hire_date="2026-11-01",
+                face_descriptor=face_a,
+            )
+        )
+    assert dup_create_err.value.status_code == 409
+
+    # Reject updating emp-2 with emp-1's face
+    with pytest.raises(HTTPException) as dup_update_err:
+        await employees.update_employee(
+            "emp-2", EmployeeUpdate(face_descriptor=face_a)
+        )
+    assert dup_update_err.value.status_code == 409
+
+    # Re-enrolling / replacing emp-1's own single face succeeds cleanly
+    replaced = await employees.save_employee_face_descriptor(
+        "emp-1", FaceDescriptorPayload(descriptor=face_b)
+    )
+    assert replaced.has_face_descriptor is True
+    assert collection.docs[0]["face_descriptor"] == face_b
+
+    # Now emp-2 can enroll face_a since emp-1 no longer uses it
+    enrolled_two = await employees.save_employee_face_descriptor(
+        "emp-2", FaceDescriptorPayload(descriptor=face_a)
+    )
+    assert enrolled_two.has_face_descriptor is True

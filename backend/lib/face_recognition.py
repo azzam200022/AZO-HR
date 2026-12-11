@@ -1,4 +1,4 @@
-"""Server-side validation and matching for 128-d face-api.js face descriptors."""
+"""Server-side validation, liveness, uniqueness, and matching for 128-d face-api.js descriptors."""
 
 from __future__ import annotations
 
@@ -9,6 +9,15 @@ from fastapi import HTTPException
 
 FACE_DESCRIPTOR_LENGTH = 128
 FACE_MATCH_THRESHOLD = 0.55
+
+
+def require_liveness_verified(liveness_verified: bool) -> None:
+    """Reject spoofed / static-photo submissions flagged without live facial verification."""
+    if not liveness_verified:
+        raise HTTPException(
+            status_code=403,
+            detail="تعذّر التحقق من حيوية الوجه — يرجى الوقوف شخصياً أمام الكاميرا وعدم استخدام صورة ثابتة.",
+        )
 
 
 def validate_face_descriptor(raw: object) -> list[float]:
@@ -52,14 +61,47 @@ def euclidean_distance(first: Sequence[float], second: Sequence[float]) -> float
     return math.sqrt(sum((float(a) - float(b)) ** 2 for a, b in zip(first, second)))
 
 
+async def ensure_unique_employee_face(
+    database,
+    descriptor: Sequence[float],
+    *,
+    exclude_employee_id: str | None = None,
+    threshold: float = FACE_MATCH_THRESHOLD,
+) -> None:
+    """Ensure every enrolled employee owns a distinct face print within the organization."""
+    employees_col = getattr(database, "employees", None)
+    if employees_col is None or not hasattr(employees_col, "find"):
+        return
+    docs = await employees_col.find(
+        {"face_descriptor": {"$exists": True, "$ne": None}}
+    ).to_list(2000)
+    for doc in docs:
+        if exclude_employee_id and doc.get("id") == exclude_employee_id:
+            continue
+        raw = doc.get("face_descriptor")
+        if not raw:
+            continue
+        try:
+            saved = validate_face_descriptor(raw)
+        except HTTPException:
+            continue
+        if euclidean_distance(saved, descriptor) <= threshold:
+            other_name = doc.get("name") or "موظف آخر"
+            raise HTTPException(
+                status_code=409,
+                detail=f"بصمة الوجه مسجّلة مسبقاً للموظف «{other_name}» — لكل موظف بصمة وجه واحدة مستقلة.",
+            )
+
+
 def verify_employee_face(
     employee: dict,
     candidate_descriptor: object,
     *,
     require_enrolled: bool = True,
+    liveness_verified: bool = True,
     threshold: float = FACE_MATCH_THRESHOLD,
 ) -> float | None:
-    """Verify candidate descriptor against an employee's enrolled face descriptor."""
+    """Verify live candidate descriptor against an employee's enrolled face descriptor."""
     saved_raw = employee.get("face_descriptor")
     if not saved_raw:
         if require_enrolled:
@@ -68,6 +110,8 @@ def verify_employee_face(
                 detail="لم يتم تسجيل بصمة الوجه لحسابك بعد — يرجى مراجعة الإدارة لتسجيل بصمة الوجه.",
             )
         return None
+
+    require_liveness_verified(liveness_verified)
 
     if candidate_descriptor is None:
         raise HTTPException(

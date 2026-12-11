@@ -2,11 +2,42 @@ export const FACE_DESCRIPTOR_LENGTH = 128;
 export const FACE_MATCH_THRESHOLD = 0.55;
 const CAMERA_OPEN_TIMEOUT_MS = 15_000;
 const MODEL_LOAD_TIMEOUT_MS = 35_000;
+const PATCH_SAMPLE_SIZE = 16;
 
 type FaceApiModule = typeof import("face-api.js");
 
 let faceApiPromise: Promise<FaceApiModule> | null = null;
 let modelsLoadPromise: Promise<FaceApiModule> | null = null;
+let analysisCanvas: HTMLCanvasElement | null = null;
+
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export interface FaceBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface PatchMetrics {
+  lumaPatch: number[];
+  meanBrightness: number;
+  lumaStdDev: number;
+  edgeSharpness: number;
+}
+
+export interface LiveFaceObservation {
+  score: number;
+  box: FaceBox;
+  videoWidth: number;
+  videoHeight: number;
+  positions: readonly Point2D[];
+  descriptor: number[];
+  patch?: PatchMetrics | null;
+}
 
 export function getFaceModelsBaseUrl(baseUrl: string = import.meta.env.BASE_URL ?? "/"): string {
   const normalized = baseUrl.trim() || "/";
@@ -66,6 +97,421 @@ export function isFaceMatch(
 ): { matched: boolean; distance: number } {
   const distance = euclideanDistance(savedDescriptor, candidateDescriptor);
   return { matched: distance <= threshold, distance };
+}
+
+function pointDistance(a: Point2D, b: Point2D): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function averagePoints(points: readonly Point2D[]): Point2D {
+  if (points.length === 0) return { x: 0, y: 0 };
+  let sx = 0;
+  let sy = 0;
+  for (const p of points) {
+    sx += p.x;
+    sy += p.y;
+  }
+  return { x: sx / points.length, y: sy / points.length };
+}
+
+function singleEyeEar(eye: readonly Point2D[]): number {
+  const horiz = pointDistance(eye[0], eye[3]);
+  if (horiz < 1e-3) return 0;
+  const vert = pointDistance(eye[1], eye[5]) + pointDistance(eye[2], eye[4]);
+  return vert / (2 * horiz);
+}
+
+export function computeEyeAspectRatio(positions: readonly Point2D[]): number {
+  if (positions.length < 48) return 0;
+  const left = singleEyeEar(positions.slice(36, 42));
+  const right = singleEyeEar(positions.slice(42, 48));
+  return (left + right) / 2;
+}
+
+export function computeMouthAspectRatio(positions: readonly Point2D[]): number {
+  if (positions.length < 60) return 0;
+  const horiz = pointDistance(positions[48], positions[54]);
+  if (horiz < 1e-3) return 0;
+  const vert = pointDistance(positions[50], positions[58]) + pointDistance(positions[52], positions[56]);
+  return vert / (2 * horiz);
+}
+
+export function computeHeadPoseRatios(positions: readonly Point2D[]): {
+  yawRatio: number;
+  pitchRatio: number;
+  rollRatio: number;
+  eyeSpan: number;
+} {
+  if (positions.length < 48) {
+    return { yawRatio: 1, pitchRatio: 1, rollRatio: 1, eyeSpan: 0 };
+  }
+  const leftEye = averagePoints(positions.slice(36, 42));
+  const rightEye = averagePoints(positions.slice(42, 48));
+  const eyeMid = { x: (leftEye.x + rightEye.x) / 2, y: (leftEye.y + rightEye.y) / 2 };
+  const eyeSpan = pointDistance(leftEye, rightEye);
+  const nose = positions[30];
+  const chin = positions[8];
+  if (eyeSpan < 1e-3) {
+    return { yawRatio: 1, pitchRatio: 1, rollRatio: 1, eyeSpan: 0 };
+  }
+  const yawRatio = (nose.x - eyeMid.x) / (eyeSpan * 0.5);
+  const faceHeight = Math.max(eyeSpan * 0.85, Math.abs(chin.y - eyeMid.y));
+  const pitchRatio = (nose.y - eyeMid.y) / faceHeight;
+  const rollRatio = Math.abs(leftEye.y - rightEye.y) / eyeSpan;
+  return { yawRatio, pitchRatio, rollRatio, eyeSpan };
+}
+
+export function extractFacePatchMetrics(
+  video: HTMLVideoElement,
+  box: FaceBox,
+): PatchMetrics | null {
+  if (typeof document === "undefined") return null;
+  if (!analysisCanvas) {
+    analysisCanvas = document.createElement("canvas");
+  }
+  analysisCanvas.width = PATCH_SAMPLE_SIZE;
+  analysisCanvas.height = PATCH_SAMPLE_SIZE;
+  const ctx = analysisCanvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return null;
+
+  const sx = Math.max(0, Math.floor(box.x));
+  const sy = Math.max(0, Math.floor(box.y));
+  const sw = Math.max(1, Math.floor(Math.min(box.width, video.videoWidth - sx)));
+  const sh = Math.max(1, Math.floor(Math.min(box.height, video.videoHeight - sy)));
+
+  ctx.drawImage(video, sx, sy, sw, sh, 0, 0, PATCH_SAMPLE_SIZE, PATCH_SAMPLE_SIZE);
+  const { data } = ctx.getImageData(0, 0, PATCH_SAMPLE_SIZE, PATCH_SAMPLE_SIZE);
+
+  const lumaPatch: number[] = [];
+  let sum = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    lumaPatch.push(luma);
+    sum += luma;
+  }
+  const meanBrightness = sum / lumaPatch.length;
+  let variance = 0;
+  for (const v of lumaPatch) {
+    const diff = v - meanBrightness;
+    variance += diff * diff;
+  }
+  const lumaStdDev = Math.sqrt(variance / lumaPatch.length);
+
+  let edgeTotal = 0;
+  let edgeSamples = 0;
+  for (let row = 0; row < PATCH_SAMPLE_SIZE - 1; row += 1) {
+    for (let col = 0; col < PATCH_SAMPLE_SIZE - 1; col += 1) {
+      const idx = row * PATCH_SAMPLE_SIZE + col;
+      edgeTotal +=
+        Math.abs(lumaPatch[idx] - lumaPatch[idx + 1]) +
+        Math.abs(lumaPatch[idx] - lumaPatch[idx + PATCH_SAMPLE_SIZE]);
+      edgeSamples += 2;
+    }
+  }
+  const edgeSharpness = edgeSamples > 0 ? edgeTotal / edgeSamples : 0;
+
+  return {
+    lumaPatch,
+    meanBrightness,
+    lumaStdDev,
+    edgeSharpness,
+  };
+}
+
+export function patchMeanAbsoluteDiff(first: readonly number[], second: readonly number[]): number {
+  const len = Math.min(first.length, second.length);
+  if (len === 0) return 0;
+  let total = 0;
+  for (let i = 0; i < len; i += 1) {
+    total += Math.abs(first[i] - second[i]);
+  }
+  return total / len;
+}
+
+export interface LiveFrameEvaluation {
+  usable: boolean;
+  livenessPassed: boolean;
+  readyToFinalize: boolean;
+  guidance: string;
+  suspectStaticSpoof: boolean;
+  descriptor?: number[];
+  score?: number;
+}
+
+/**
+ * Multi-frame clarity + anti-spoofing liveness tracker.
+ * Rejects static photos / frozen frames while letting live humans pass automatically
+ * within ~1.5-2.5 seconds via natural eye blink, lip movement, or micro head turn/nod.
+ */
+export class LivenessSession {
+  private frameCount = 0;
+  private earValues: number[] = [];
+  private marValues: number[] = [];
+  private yawValues: number[] = [];
+  private pitchValues: number[] = [];
+  private prevPatch: number[] | null = null;
+  private maxPatchDiff = 0;
+  private patchComparisons = 0;
+  private frozenPatchFrames = 0;
+  private anchorDescriptor: number[] | null = null;
+  private bestDescriptor: number[] | null = null;
+  private bestScore = 0;
+  private staticLandmarkFrames = 0;
+  private lastEar = 0;
+  private lastYaw = 0;
+  private lastMar = 0;
+
+  reset(): void {
+    this.frameCount = 0;
+    this.earValues = [];
+    this.marValues = [];
+    this.yawValues = [];
+    this.pitchValues = [];
+    this.prevPatch = null;
+    this.maxPatchDiff = 0;
+    this.patchComparisons = 0;
+    this.frozenPatchFrames = 0;
+    this.anchorDescriptor = null;
+    this.bestDescriptor = null;
+    this.bestScore = 0;
+    this.staticLandmarkFrames = 0;
+    this.lastEar = 0;
+    this.lastYaw = 0;
+    this.lastMar = 0;
+  }
+
+  isLikelyStaticSpoof(): boolean {
+    if (this.frameCount >= 4 && this.maxPatchDiff < 0.75) return true;
+    return this.staticLandmarkFrames >= 6 && !this.hasFacialMotion();
+  }
+
+  private hasDynamicFrames(): boolean {
+    if (this.patchComparisons > 0) {
+      return this.maxPatchDiff >= 1.0;
+    }
+    return true;
+  }
+
+  private hasFacialMotion(): boolean {
+    if (this.frameCount < 2) return false;
+    const minEar = Math.min(...this.earValues);
+    const maxEar = Math.max(...this.earValues);
+    const earSpan = maxEar - minEar;
+    const blinkDetected = earSpan >= 0.042 || (minEar <= 0.225 && earSpan >= 0.032);
+
+    const yawSpan = Math.max(...this.yawValues) - Math.min(...this.yawValues);
+    const pitchSpan = Math.max(...this.pitchValues) - Math.min(...this.pitchValues);
+    const head3dMotion = yawSpan >= 0.075 || pitchSpan >= 0.065;
+
+    const marSpan = Math.max(...this.marValues) - Math.min(...this.marValues);
+    const mouthMotion = marSpan >= 0.048;
+
+    return blinkDetected || head3dMotion || mouthMotion;
+  }
+
+  observe(obs: LiveFaceObservation): LiveFrameEvaluation {
+    if (obs.score < 0.55) {
+      return {
+        usable: false,
+        livenessPassed: false,
+        readyToFinalize: false,
+        guidance: "الوجه غير واضح بما يكفي — اقترب قليلاً وحسّن الإضاءة.",
+        suspectStaticSpoof: false,
+      };
+    }
+
+    const widthRatio = obs.box.width / Math.max(1, obs.videoWidth);
+    const heightRatio = obs.box.height / Math.max(1, obs.videoHeight);
+    if (widthRatio < 0.17 || heightRatio < 0.19) {
+      return {
+        usable: false,
+        livenessPassed: false,
+        readyToFinalize: false,
+        guidance: "اقترب قليلاً من الكاميرا ليظهر وجهك بوضوح داخل الإطار.",
+        suspectStaticSpoof: false,
+      };
+    }
+
+    const edgeMargin = 2;
+    if (
+      obs.box.x < edgeMargin ||
+      obs.box.y < edgeMargin ||
+      obs.box.x + obs.box.width > obs.videoWidth - edgeMargin ||
+      obs.box.y + obs.box.height > obs.videoHeight - edgeMargin
+    ) {
+      return {
+        usable: false,
+        livenessPassed: false,
+        readyToFinalize: false,
+        guidance: "ضع وجهك بالكامل في منتصف الإطار البيضاوي.",
+        suspectStaticSpoof: false,
+      };
+    }
+
+    if (obs.patch) {
+      if (obs.patch.meanBrightness < 38) {
+        return {
+          usable: false,
+          livenessPassed: false,
+          readyToFinalize: false,
+          guidance: "الإضاءة منخفضة جداً — انتقل لمكان أكثر إضاءة لالتقاط الملامح.",
+          suspectStaticSpoof: false,
+        };
+      }
+      if (obs.patch.meanBrightness > 235) {
+        return {
+          usable: false,
+          livenessPassed: false,
+          readyToFinalize: false,
+          guidance: "الإضاءة قوية أو هناك انعكاس شديد — ابتعد عن الضوء المباشر.",
+          suspectStaticSpoof: false,
+        };
+      }
+      if (obs.patch.lumaStdDev < 10.5 || obs.patch.edgeSharpness < 2.0) {
+        return {
+          usable: false,
+          livenessPassed: false,
+          readyToFinalize: false,
+          guidance: "تفاصيل الوجه ضبابية أو غير واضحة — ثبّت الهاتف ووضح ملامح الوجه.",
+          suspectStaticSpoof: true,
+        };
+      }
+    }
+
+    const { yawRatio, pitchRatio, rollRatio, eyeSpan } = computeHeadPoseRatios(obs.positions);
+    if (eyeSpan < 16 || rollRatio > 0.3) {
+      return {
+        usable: false,
+        livenessPassed: false,
+        readyToFinalize: false,
+        guidance: "أبقِ رأسك مستقيماً أمام الكاميرا.",
+        suspectStaticSpoof: false,
+      };
+    }
+
+    if (Math.abs(yawRatio) > 0.42 || pitchRatio < 0.16 || pitchRatio > 0.72) {
+      return {
+        usable: false,
+        livenessPassed: false,
+        readyToFinalize: false,
+        guidance: "انظر مباشرة نحو الكاميرا لتصبح جميع الملامح واضحة.",
+        suspectStaticSpoof: false,
+      };
+    }
+
+    if (!isValidFaceDescriptor(obs.descriptor)) {
+      return {
+        usable: false,
+        livenessPassed: false,
+        readyToFinalize: false,
+        guidance: "جارٍ إعادة فحص ملامح الوجه…",
+        suspectStaticSpoof: false,
+      };
+    }
+
+    if (this.anchorDescriptor) {
+      const drift = euclideanDistance(this.anchorDescriptor, obs.descriptor);
+      if (drift > 0.46) {
+        // Person or photo was swapped mid-check; reset liveness sequence cleanly.
+        this.reset();
+        return {
+          usable: false,
+          livenessPassed: false,
+          readyToFinalize: false,
+          guidance: "تغيّر الوجه أمام الكاميرا — ثبّت وجهاً واحداً فقط وأعد التحقق.",
+          suspectStaticSpoof: true,
+        };
+      }
+    } else {
+      this.anchorDescriptor = obs.descriptor;
+    }
+
+    if (obs.patch) {
+      if (this.prevPatch) {
+        const diff = patchMeanAbsoluteDiff(this.prevPatch, obs.patch.lumaPatch);
+        this.patchComparisons += 1;
+        this.maxPatchDiff = Math.max(this.maxPatchDiff, diff);
+        if (diff < 0.75) {
+          this.frozenPatchFrames += 1;
+        }
+      }
+      this.prevPatch = obs.patch.lumaPatch;
+    }
+
+    const ear = computeEyeAspectRatio(obs.positions);
+    const mar = computeMouthAspectRatio(obs.positions);
+    this.earValues.push(ear);
+    this.marValues.push(mar);
+    this.yawValues.push(yawRatio);
+    this.pitchValues.push(pitchRatio);
+    this.frameCount += 1;
+
+    if (this.frameCount > 1) {
+      const landmarkDelta =
+        Math.abs(ear - this.lastEar) +
+        Math.abs(yawRatio - this.lastYaw) +
+        Math.abs(mar - this.lastMar);
+      if (landmarkDelta < 0.014) {
+        this.staticLandmarkFrames += 1;
+      } else {
+        this.staticLandmarkFrames = Math.max(0, this.staticLandmarkFrames - 1);
+      }
+    }
+    this.lastEar = ear;
+    this.lastYaw = yawRatio;
+    this.lastMar = mar;
+
+    const frontalClear = Math.abs(yawRatio) <= 0.28 && ear >= 0.195;
+    if (frontalClear && obs.score >= this.bestScore) {
+      this.bestDescriptor = obs.descriptor;
+      this.bestScore = obs.score;
+    }
+
+    if (this.frameCount >= 4 && this.frozenPatchFrames >= this.frameCount - 1 && this.maxPatchDiff < 0.75) {
+      return {
+        usable: true,
+        livenessPassed: false,
+        readyToFinalize: false,
+        guidance: "الصورة تبدو ثابتة جداً — يجب وجود شخص حي أمام الكاميرا وليس صورة.",
+        suspectStaticSpoof: true,
+      };
+    }
+
+    const livenessPassed = this.frameCount >= 3 && this.hasDynamicFrames() && this.hasFacialMotion();
+    if (!livenessPassed) {
+      return {
+        usable: true,
+        livenessPassed: false,
+        readyToFinalize: false,
+        guidance:
+          this.frameCount >= 4 && this.staticLandmarkFrames >= 3
+            ? "لم تُرصد حركة حيوية — ارمش بعينيك أو حرّك رأسك قليلاً (لا تستخدم صورة ثابتة)."
+            : "ارمش بعينيك أو حرّك رأسك قليلاً للتحقق من الحيوية ثم سيتم الالتقاط تلقائياً…",
+        suspectStaticSpoof: this.staticLandmarkFrames >= 4,
+      };
+    }
+
+    const finalDescriptor = frontalClear ? obs.descriptor : this.bestDescriptor;
+    if (!finalDescriptor) {
+      return {
+        usable: true,
+        livenessPassed: true,
+        readyToFinalize: false,
+        guidance: "تم التحقق من الحيوية — انظر مباشرةً وافتح عينيك لحظة لإتمام الالتقاط تلقائياً…",
+        suspectStaticSpoof: false,
+      };
+    }
+
+    return {
+      usable: true,
+      livenessPassed: true,
+      readyToFinalize: true,
+      guidance: "تم التحقق من الحيوية ووضوح الملامح — جارٍ التنفيذ تلقائياً…",
+      suspectStaticSpoof: false,
+      descriptor: finalDescriptor,
+      score: Math.max(obs.score, this.bestScore),
+    };
+  }
 }
 
 async function getFaceApi(): Promise<FaceApiModule> {
@@ -194,18 +640,37 @@ export function stopCameraStream(stream: MediaStream | null | undefined): void {
   }
 }
 
-export type FaceCaptureResult =
-  | { ok: true; descriptor: number[]; score: number }
-  | { ok: false; reason: "not_ready" | "no_face" | "multiple_faces" | "invalid"; message: string };
+export type LiveFaceStepResult =
+  | {
+      status: "ready";
+      descriptor: number[];
+      score: number;
+      guidance: string;
+    }
+  | {
+      status: "progress";
+      usable: boolean;
+      livenessPassed: boolean;
+      suspectStaticSpoof: boolean;
+      reason: "not_ready" | "no_face" | "multiple_faces" | "quality" | "liveness";
+      guidance: string;
+    };
 
-export async function captureFaceDescriptor(video: HTMLVideoElement): Promise<FaceCaptureResult> {
+export async function evaluateLiveFaceStep(
+  video: HTMLVideoElement,
+  session: LivenessSession,
+): Promise<LiveFaceStepResult> {
   if (video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
     return {
-      ok: false,
+      status: "progress",
+      usable: false,
+      livenessPassed: false,
+      suspectStaticSpoof: false,
       reason: "not_ready",
-      message: "الكاميرا ما زالت قيد التحضير — انتظر لحظة وحاول مرة أخرى.",
+      guidance: "الكاميرا ما زالت قيد التحضير — انتظر لحظة…",
     };
   }
+
   const faceapi = await loadFaceModels();
   const detections = await faceapi
     .detectAllFaces(
@@ -217,29 +682,60 @@ export async function captureFaceDescriptor(video: HTMLVideoElement): Promise<Fa
 
   if (detections.length === 0) {
     return {
-      ok: false,
+      status: "progress",
+      usable: false,
+      livenessPassed: false,
+      suspectStaticSpoof: false,
       reason: "no_face",
-      message: "لم يتم اكتشاف وجه واضح أمام الكاميرا — ثبّت وجهك داخل الإطار مع إضاءة جيدة.",
+      guidance: "ضع وجهك داخل الإطار البيضاوي مع إضاءة واضحة…",
     };
   }
+
   if (detections.length > 1) {
+    session.reset();
     return {
-      ok: false,
+      status: "progress",
+      usable: false,
+      livenessPassed: false,
+      suspectStaticSpoof: false,
       reason: "multiple_faces",
-      message: "تم رصد أكثر من وجه أمام الكاميرا — يرجى وجود شخص واحد فقط.",
+      guidance: "تم رصد أكثر من وجه أمام الكاميرا — يرجى وجود شخص واحد فقط.",
     };
   }
-  const descriptor = Array.from(detections[0].descriptor);
-  if (!isValidFaceDescriptor(descriptor)) {
+
+  const det = detections[0];
+  const box: FaceBox = {
+    x: det.detection.box.x,
+    y: det.detection.box.y,
+    width: det.detection.box.width,
+    height: det.detection.box.height,
+  };
+  const patch = extractFacePatchMetrics(video, box);
+  const evaluation = session.observe({
+    score: det.detection.score,
+    box,
+    videoWidth: video.videoWidth,
+    videoHeight: video.videoHeight,
+    positions: det.landmarks.positions,
+    descriptor: Array.from(det.descriptor),
+    patch,
+  });
+
+  if (evaluation.readyToFinalize && evaluation.descriptor) {
     return {
-      ok: false,
-      reason: "invalid",
-      message: "تعذّر استخراج بصمة وجه صالحة — أعد المحاولة بإضاءة أوضح.",
+      status: "ready",
+      descriptor: evaluation.descriptor,
+      score: evaluation.score ?? det.detection.score,
+      guidance: evaluation.guidance,
     };
   }
+
   return {
-    ok: true,
-    descriptor,
-    score: detections[0].detection.score,
+    status: "progress",
+    usable: evaluation.usable,
+    livenessPassed: evaluation.livenessPassed,
+    suspectStaticSpoof: evaluation.suspectStaticSpoof,
+    reason: evaluation.usable ? "liveness" : "quality",
+    guidance: evaluation.guidance,
   };
 }

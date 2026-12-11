@@ -774,3 +774,61 @@ async def test_offline_indoor_coarse_fix_updates_last_seen_without_false_departu
     assert saved["last_seen"] == "09:15"
     assert saved["outside_since"] == ""
     assert saved["away_minutes"] == 0
+
+
+
+@pytest.mark.asyncio
+async def test_geofenced_checkout_rejects_outside_and_missing_gps_and_allows_inside(monkeypatch):
+    clock = {"now": "15:55", "distance": 500}
+    record = attendance_record()
+    staff = employee()
+    database = make_records(monkeypatch, record, staff, clock)
+    database.employees = MemoryCollection(staff)
+    monkeypatch.setattr(
+        punch,
+        "now_local",
+        lambda: datetime.fromisoformat("2026-11-04T15:55:00+03:00"),
+    )
+
+    # Missing GPS on geofenced self check-out -> 400
+    with pytest.raises(HTTPException) as missing_err:
+        await punch.punch_out(
+            staff["id"],
+            enforce_geofence=True,
+            require_accuracy=True,
+            max_accuracy_m=punch.CHECK_IN_MAX_ACCURACY_M,
+            notify_manager=False,
+        )
+    assert missing_err.value.status_code == 400
+    assert "الانصراف" in missing_err.value.detail
+    assert database.attendance.documents[0]["check_out"] == ""
+
+    # Outside work site -> 403 rejected to prevent overtime fraud
+    with pytest.raises(HTTPException) as outside_err:
+        await punch.punch_out(
+            staff["id"],
+            lat=0.01,
+            lng=0.01,
+            accuracy_m=10.0,
+            enforce_geofence=True,
+            require_accuracy=True,
+            max_accuracy_m=punch.CHECK_IN_MAX_ACCURACY_M,
+            notify_manager=False,
+        )
+    assert outside_err.value.status_code == 403
+    assert "خارج موقع العمل" in outside_err.value.detail
+    assert database.attendance.documents[0]["check_out"] == ""
+
+    # Inside work site -> allowed
+    clock["distance"] = 20
+    saved = await punch.punch_out(
+        staff["id"],
+        lat=0.0,
+        lng=0.0,
+        accuracy_m=10.0,
+        enforce_geofence=True,
+        require_accuracy=True,
+        max_accuracy_m=punch.CHECK_IN_MAX_ACCURACY_M,
+        notify_manager=False,
+    )
+    assert saved["check_out"] == "15:55"

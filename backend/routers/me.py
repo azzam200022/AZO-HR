@@ -10,7 +10,7 @@ import secrets
 from datetime import date, datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import Response
 from pymongo.errors import DuplicateKeyError
 
@@ -267,7 +267,12 @@ async def my_attendance(principal: Principal = Depends(require_employee)):
 async def my_check_in(payload: SelfPunch, principal: Principal = Depends(require_employee)):
     employee = await _my_employee(principal)
     require_tracking_consent(employee)
-    verify_employee_face(employee, payload.face_descriptor, require_enrolled=True)
+    verify_employee_face(
+        employee,
+        payload.face_descriptor,
+        require_enrolled=True,
+        liveness_verified=payload.liveness_verified,
+    )
     if payload.lat is not None or payload.lng is not None:
         require_fresh_location_timestamp(payload.location_timestamp_ms)
     return await punch_in(
@@ -281,8 +286,22 @@ async def my_check_in(payload: SelfPunch, principal: Principal = Depends(require
 
 
 @router.post("/check-out", response_model=AttendanceRecord)
-async def my_check_out(principal: Principal = Depends(require_employee)):
-    doc = await punch_out(principal.employee_id)
+async def my_check_out(
+    payload: SelfPunch = Body(default_factory=SelfPunch),
+    principal: Principal = Depends(require_employee),
+):
+    employee = await _my_employee(principal)
+    if payload.lat is not None or payload.lng is not None:
+        require_fresh_location_timestamp(payload.location_timestamp_ms)
+    doc = await punch_out(
+        principal.employee_id,
+        lat=payload.lat,
+        lng=payload.lng,
+        accuracy_m=payload.accuracy_m,
+        enforce_geofence=True,
+        require_accuracy=True,
+        max_accuracy_m=CHECK_IN_MAX_ACCURACY_M,
+    )
     doc["created_at"] = aware(doc.get("created_at"))
     doc["check_in_at"] = aware(doc.get("check_in_at"))
     return AttendanceRecord(**doc)
