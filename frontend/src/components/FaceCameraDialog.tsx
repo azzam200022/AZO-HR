@@ -8,7 +8,7 @@ import {
   isFaceMatch,
   isValidFaceDescriptor,
   loadFaceModels,
-  openFrontCameraStream,
+  startFrontCameraStream,
   stopCameraStream,
 } from "@/lib/face-recognition";
 import { errorText } from "@/lib/format";
@@ -29,23 +29,33 @@ type FaceCameraDialogProps =
       open: boolean;
       onOpenChange: (open: boolean) => void;
       employee: Employee | null;
+      initialStreamPromise?: Promise<MediaStream> | null;
       onEnrolled?: (employee: Employee) => void;
+    }
+  | {
+      mode: "capture";
+      open: boolean;
+      onOpenChange: (open: boolean) => void;
+      employeeName?: string;
+      initialStreamPromise?: Promise<MediaStream> | null;
+      onCaptured: (descriptor: number[]) => void;
     }
   | {
       mode: "verify";
       open: boolean;
       onOpenChange: (open: boolean) => void;
       employeeName?: string;
+      initialStreamPromise?: Promise<MediaStream> | null;
       onVerified: (descriptor: number[]) => void;
     };
 
-type DialogPhase = "preparing" | "ready" | "scanning" | "saving" | "verified" | "error";
+type DialogPhase = "opening_camera" | "loading_models" | "ready" | "scanning" | "saving" | "verified" | "error";
 
 const VERIFY_MAX_ATTEMPTS = 8;
 const VERIFY_POLL_INTERVAL_MS = 450;
 
 export default function FaceCameraDialog(props: FaceCameraDialogProps) {
-  const { mode, open, onOpenChange } = props;
+  const { mode, open, onOpenChange, initialStreamPromise } = props;
   const employee = mode === "enroll" ? props.employee : null;
   const employeeId = employee?.id ?? "";
   const employeeName = mode === "enroll" ? employee?.name : props.employeeName;
@@ -54,15 +64,21 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
   const queryClient = useQueryClient();
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const retryStreamRef = useRef<Promise<MediaStream> | null>(null);
+  const initialStreamRef = useRef(initialStreamPromise ?? null);
+  initialStreamRef.current = initialStreamPromise ?? null;
+
   const onVerifiedRef = useRef(mode === "verify" ? props.onVerified : undefined);
+  const onCapturedRef = useRef(mode === "capture" ? props.onCaptured : undefined);
   const onEnrolledRef = useRef(mode === "enroll" ? props.onEnrolled : undefined);
   const onOpenChangeRef = useRef(onOpenChange);
   onVerifiedRef.current = mode === "verify" ? props.onVerified : undefined;
+  onCapturedRef.current = mode === "capture" ? props.onCaptured : undefined;
   onEnrolledRef.current = mode === "enroll" ? props.onEnrolled : undefined;
   onOpenChangeRef.current = onOpenChange;
 
-  const [phase, setPhase] = useState<DialogPhase>("preparing");
-  const [statusMessage, setStatusMessage] = useState("جارٍ تشغيل الكاميرا وتجهيز بصمة الوجه…");
+  const [phase, setPhase] = useState<DialogPhase>("opening_camera");
+  const [statusMessage, setStatusMessage] = useState("جارٍ تشغيل الكاميرا الأمامية…");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [liveFaceDetected, setLiveFaceDetected] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -72,6 +88,9 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
     const video = videoElRef.current;
     const stream = streamRef.current;
     if (!video || !stream) return;
+    video.muted = true;
+    video.playsInline = true;
+    video.autoplay = true;
     if (video.srcObject !== stream) {
       video.srcObject = stream;
     }
@@ -99,10 +118,11 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
   useEffect(() => {
     if (!open) {
       cleanupCamera();
-      setPhase("preparing");
+      retryStreamRef.current = null;
+      setPhase("opening_camera");
       setErrorMessage(null);
       setLiveFaceDetected(false);
-      setStatusMessage("جارٍ تشغيل الكاميرا وتجهيز بصمة الوجه…");
+      setStatusMessage("جارٍ تشغيل الكاميرا الأمامية…");
       return;
     }
 
@@ -116,7 +136,7 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
       setErrorMessage(message);
     };
 
-    const waitForVideoFrames = (timeoutMs = 5000) =>
+    const waitForVideoFrames = (timeoutMs = 7000) =>
       new Promise<HTMLVideoElement>((resolve, reject) => {
         const started = Date.now();
         const check = () => {
@@ -125,12 +145,13 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
             return;
           }
           const video = videoElRef.current;
-          if (video && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+          if (video && video.videoWidth > 0 && video.videoHeight > 0 && video.readyState >= 1) {
+            void video.play().catch(() => undefined);
             resolve(video);
             return;
           }
           if (Date.now() - started > timeoutMs) {
-            reject(new Error("تعذّر بدء بث الكاميرا — تأكد من صلاحية الكاميرا ثم أعد المحاولة."));
+            reject(new Error("تعذّر عرض بث الكاميرا — تأكد من صلاحية الكاميرا ثم أعد المحاولة."));
             return;
           }
           window.setTimeout(check, 80);
@@ -139,38 +160,30 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
       });
 
     const start = async () => {
-      setPhase("preparing");
+      setPhase("opening_camera");
       setErrorMessage(null);
       setLiveFaceDetected(false);
-      setStatusMessage(
+      setStatusMessage("جارٍ تشغيل الكاميرا الأمامية…");
+
+      // Kick off model loading and (in verify mode) descriptor fetch in parallel,
+      // while NEVER blocking the camera preview on model download.
+      const modelsPromise = loadFaceModels();
+      const faceViewPromise =
         mode === "verify"
-          ? "جارٍ فتح الكاميرا الأمامية والتحقق من بصمة الوجه…"
-          : "جارٍ تشغيل الكاميرا وتجهيز قراءة ملامح الوجه…",
-      );
+          ? apiGetNoCache<FaceDescriptorView>("/me/face-descriptor")
+          : Promise.resolve(null);
+
+      const claimedStreamPromise =
+        attemptSeed > 0 && retryStreamRef.current
+          ? retryStreamRef.current
+          : initialStreamRef.current ?? startFrontCameraStream();
+      retryStreamRef.current = null;
+      initialStreamRef.current = null;
 
       try {
-        const faceViewPromise =
-          mode === "verify"
-            ? apiGetNoCache<FaceDescriptorView>("/me/face-descriptor")
-            : Promise.resolve(null);
-
-        const [faceView, _models, stream] = await Promise.all([
-          faceViewPromise,
-          loadFaceModels(),
-          openFrontCameraStream(),
-        ]);
-
+        const stream = await claimedStreamPromise;
         if (cancelled) {
           stopCameraStream(stream);
-          return;
-        }
-
-        if (
-          mode === "verify" &&
-          (!faceView?.has_face_descriptor || !isValidFaceDescriptor(faceView.descriptor))
-        ) {
-          stopCameraStream(stream);
-          failStop("لم يتم تسجيل بصمة الوجه لحسابك بعد — يرجى مراجعة الإدارة لتسجيل بصمة الوجه.");
           return;
         }
 
@@ -179,7 +192,23 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
         const video = await waitForVideoFrames();
         if (cancelled) return;
 
-        if (mode === "enroll") {
+        // Camera video is live immediately! Now wait for face models (if still downloading).
+        setPhase("loading_models");
+        setStatusMessage("تم فتح الكاميرا — جارٍ تجهيز قراءة ملامح الوجه…");
+
+        const [faceView] = await Promise.all([faceViewPromise, modelsPromise]);
+        if (cancelled) return;
+
+        if (
+          mode === "verify" &&
+          (!faceView?.has_face_descriptor || !isValidFaceDescriptor(faceView.descriptor))
+        ) {
+          cleanupCamera();
+          failStop("لم يتم تسجيل بصمة الوجه لحسابك بعد — يرجى مراجعة الإدارة لتسجيل بصمة الوجه.");
+          return;
+        }
+
+        if (mode === "enroll" || mode === "capture") {
           setPhase("ready");
           setStatusMessage("ضع وجه الموظف بوضوح داخل الإطار ثم اضغط «التقاط وحفظ بصمة الوجه».");
           const checkLiveFace = async () => {
@@ -199,7 +228,7 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
               livePreviewTimer = window.setTimeout(() => void checkLiveFace(), 800);
             }
           };
-          livePreviewTimer = window.setTimeout(() => void checkLiveFace(), 500);
+          livePreviewTimer = window.setTimeout(() => void checkLiveFace(), 400);
           return;
         }
 
@@ -207,7 +236,6 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
         setPhase("scanning");
         setStatusMessage("انظر مباشرة إلى الكاميرا الأمامية — جارٍ مطابقة بصمة الوجه…");
 
-        // Give autofocus/exposure a short moment before reading frames.
         await new Promise((resolve) => {
           verifyTimer = window.setTimeout(resolve, 450);
         });
@@ -273,8 +301,14 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
     };
   }, [open, mode, attemptSeed, attachStreamToVideo, cleanupCamera]);
 
+  const handleRetry = () => {
+    retryStreamRef.current = startFrontCameraStream();
+    setAttemptSeed((n) => n + 1);
+  };
+
   const handleCaptureAndSave = async () => {
-    if (mode !== "enroll" || !employeeId) return;
+    if (mode !== "enroll" && mode !== "capture") return;
+    if (mode === "enroll" && !employeeId) return;
     const video = videoElRef.current;
     if (!video) {
       setErrorMessage("الكاميرا غير جاهزة بعد — حاول مرة أخرى.");
@@ -283,13 +317,21 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
 
     setErrorMessage(null);
     setPhase("saving");
-    setStatusMessage("جارٍ استخراج وحفظ بصمة الوجه…");
+    setStatusMessage("جارٍ استخراج بصمة الوجه…");
 
     try {
       const capture = await captureFaceDescriptor(video);
       if (!capture.ok) {
         setPhase("ready");
         setErrorMessage(capture.message);
+        return;
+      }
+
+      if (mode === "capture") {
+        toast.success("تم التقاط بصمة الوجه بنجاح — اضغط حفظ الموظف لإتمام التسجيل");
+        cleanupCamera();
+        onCapturedRef.current?.(capture.descriptor);
+        onOpenChangeRef.current(false);
         return;
       }
 
@@ -331,6 +373,8 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
     }
   };
 
+  const isCaptureFlow = mode === "enroll" || mode === "capture";
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -340,13 +384,13 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ScanFace className="h-5 w-5 text-teal-700" />
-            {mode === "enroll"
+            {isCaptureFlow
               ? `تسجيل بصمة الوجه${employeeName ? `: ${employeeName}` : ""}`
               : "التحقق من بصمة الوجه لتسجيل الحضور"}
           </DialogTitle>
           <DialogDescription>
-            {mode === "enroll"
-              ? "وجّه الكاميرا نحو وجه الموظف في إضاءة واضحة ثم التقط بصمته الرقمية لحفظها في ملفه."
+            {isCaptureFlow
+              ? "وجّه الكاميرا نحو وجه الموظف في إضاءة واضحة ثم التقط بصمته الرقمية لحفظها."
               : "تُفتح الكاميرا الأمامية لمطابقة وجهك مع البصمة المحفوظة قبل إتمام تسجيل الحضور."}
           </DialogDescription>
         </DialogHeader>
@@ -362,7 +406,6 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
               aria-label="معاينة الكاميرا لبصمة الوجه"
               data-testid="face-camera-video"
             />
-            {/* Face framing guide */}
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <div
                 className={
@@ -377,7 +420,7 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
               />
             </div>
 
-            {(phase === "preparing" || phase === "saving" || phase === "verified") && (
+            {(phase === "opening_camera" || phase === "saving" || phase === "verified") && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/70 px-4 text-center text-sm font-medium text-white">
                 {phase === "verified" ? (
                   <CheckCircle2 className="h-9 w-9 text-emerald-400" />
@@ -403,7 +446,7 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
               className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700"
               data-testid="face-camera-status"
             >
-              {phase === "scanning" ? (
+              {phase === "loading_models" || phase === "scanning" ? (
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin text-teal-700" />
               ) : liveFaceDetected ? (
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
@@ -411,7 +454,7 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
                 <Camera className="h-4 w-4 shrink-0 text-teal-700" />
               )}
               <span>
-                {mode === "enroll" && phase === "ready" && liveFaceDetected
+                {isCaptureFlow && phase === "ready" && liveFaceDetected
                   ? "تم رصد وجه واضح داخل الإطار — اضغط «التقاط وحفظ بصمة الوجه»."
                   : statusMessage}
               </span>
@@ -420,23 +463,42 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
         </div>
 
         <DialogFooter className="flex-wrap gap-2 sm:justify-between">
-          {mode === "enroll" ? (
+          {phase === "error" ? (
+            <>
+              <Button
+                type="button"
+                onClick={handleRetry}
+                data-testid="retry-face-camera-btn"
+              >
+                <RefreshCw className="h-4 w-4" />
+                إعادة المحاولة
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => onOpenChange(false)}
+                data-testid="close-face-camera-btn"
+              >
+                إغلاق
+              </Button>
+            </>
+          ) : isCaptureFlow ? (
             <>
               <div className="flex flex-wrap gap-2">
                 <Button
                   type="button"
                   onClick={() => void handleCaptureAndSave()}
-                  disabled={phase === "preparing" || phase === "saving" || phase === "error" || deleting}
+                  disabled={phase !== "ready" || deleting}
                   data-testid="capture-save-face-btn"
                 >
-                  {phase === "saving" ? (
+                  {phase === "saving" || phase === "loading_models" || phase === "opening_camera" ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <ScanFace className="h-4 w-4" />
                   )}
                   التقاط وحفظ بصمة الوجه
                 </Button>
-                {hasEnrolledFace && (
+                {mode === "enroll" && hasEnrolledFace && (
                   <Button
                     type="button"
                     variant="outline"
@@ -461,18 +523,7 @@ export default function FaceCameraDialog(props: FaceCameraDialogProps) {
             </>
           ) : (
             <>
-              {phase === "error" ? (
-                <Button
-                  type="button"
-                  onClick={() => setAttemptSeed((n) => n + 1)}
-                  data-testid="retry-face-verify-btn"
-                >
-                  <RefreshCw className="h-4 w-4" />
-                  إعادة المحاولة
-                </Button>
-              ) : (
-                <span />
-              )}
+              <span />
               <Button
                 type="button"
                 variant="outline"
