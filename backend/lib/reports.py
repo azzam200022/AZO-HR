@@ -103,6 +103,8 @@ async def build_report(
         "created_at": aware(employee.get("created_at")),
         "has_photo": bool(employee.get("has_photo", employee.get("photo_data"))),
         "has_password": bool(employee.get("password_hash")),
+        "has_face_descriptor": bool(employee.get("face_descriptor")),
+        "face_enrolled_at": aware(employee.get("face_enrolled_at")) if employee.get("face_enrolled_at") else None,
     }
     location_name = ""
     if employee.get("location_id"):

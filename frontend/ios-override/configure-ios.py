@@ -21,6 +21,9 @@ info["NSLocationAlwaysAndWhenInUseUsageDescription"] = (
 info["NSLocationAlwaysUsageDescription"] = (
     "يستخدم مواردي موقعك أثناء الدوام لتسجيل الحضور والتحقق من موقع العمل."
 )
+info["NSCameraUsageDescription"] = (
+    "يستخدم مواردي الكاميرا لتسجيل بصمة الوجه والتحقق منها عند تسجيل الحضور."
+)
 info["UIBackgroundModes"] = sorted(set(info.get("UIBackgroundModes", [])) | {"location"})
 
 with INFO_PLIST.open("wb") as destination:

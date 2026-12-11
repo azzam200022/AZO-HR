@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
-import { CheckCircle2, Clock3, Fingerprint, LogOut, MapPin } from "lucide-react";
+import { CheckCircle2, Clock3, Fingerprint, LogOut, MapPin, ScanFace } from "lucide-react";
 import { apiGet, apiPost } from "@/lib/api";
 import { findOpenOvernightRecord } from "@/lib/overnight-attendance";
 import {
@@ -42,6 +42,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { CardSection, EmptyState, FadeIn, LoadingBlock, StatusBadge } from "@/components/shared";
 import { CycleSwitcher, PreviousCycleSelect } from "@/components/CycleSwitcher";
+import FaceCameraDialog from "@/components/FaceCameraDialog";
 
 /** Center tab: the punch screen. */
 export default function MyAttendance() {
@@ -157,6 +158,7 @@ export default function MyAttendance() {
   );
 
   const [now, setNow] = useState(() => Date.now());
+  const [faceVerifyOpen, setFaceVerifyOpen] = useState(false);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
@@ -279,8 +281,8 @@ export default function MyAttendance() {
   };
 
   const checkInMutation = useMutation({
-    // The server enforces the geofence and rejects fixes whose uncertainty overlaps its edge.
-    mutationFn: async () => {
+    // The server enforces both face-descriptor match and the geofence before punching in.
+    mutationFn: async (faceDescriptor: number[]) => {
       if (!trackingConsent) {
         throw new Error("فعّل «تتبع الموقع أثناء الدوام» من ملفك الشخصي قبل تسجيل الحضور.");
       }
@@ -327,7 +329,10 @@ export default function MyAttendance() {
           );
         });
       }
-      return apiPost<AttendanceRecord>("/me/check-in", coords ?? {});
+      return apiPost<AttendanceRecord>("/me/check-in", {
+        ...(coords ?? {}),
+        face_descriptor: faceDescriptor,
+      });
     },
     onSuccess: () => {
       invalidate();
@@ -393,8 +398,20 @@ export default function MyAttendance() {
             {canCheckIn ? (
               <button
                 type="button"
-                onClick={() => checkInMutation.mutate()}
-                disabled={busy || attendanceQuery.isLoading || trackingConsentQuery.isLoading || !trackingConsent}
+                onClick={() => {
+                  if (!trackingConsent) {
+                    toast.error("فعّل «تتبع الموقع أثناء الدوام» من ملفك الشخصي قبل تسجيل الحضور.");
+                    return;
+                  }
+                  setFaceVerifyOpen(true);
+                }}
+                disabled={
+                  busy ||
+                  attendanceQuery.isLoading ||
+                  trackingConsentQuery.isLoading ||
+                  profileQuery.isLoading ||
+                  !trackingConsent
+                }
                 className="group flex h-32 w-32 flex-col items-center justify-center gap-1 rounded-full bg-teal-500/90 text-white shadow-xl transition-all duration-200 hover:bg-teal-400 active:scale-95 disabled:opacity-60"
                 data-testid="my-checkin-btn"
               >
@@ -464,6 +481,15 @@ export default function MyAttendance() {
               >
                 فعّل تتبع الموقع أثناء الدوام من ملفك الشخصي قبل تسجيل الحضور
               </Link>
+            )}
+            {canCheckIn && trackingConsent && me && !me.has_face_descriptor && (
+              <span
+                className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-4 py-2 text-xs font-semibold text-amber-100"
+                data-testid="face-enrollment-required"
+              >
+                <ScanFace className="h-3.5 w-3.5" />
+                لم تُسجّل بصمة الوجه لحسابك بعد — راجع الإدارة لتسجيلها قبل الحضور
+              </span>
             )}
 
             {supportsBackgroundLocation() && liveNow && myLocation && trackingConsent && backgroundStatusQuery.data && (
@@ -746,6 +772,13 @@ export default function MyAttendance() {
           </div>
         )}
       </CardSection>
+          <FaceCameraDialog
+        mode="verify"
+        open={faceVerifyOpen}
+        onOpenChange={setFaceVerifyOpen}
+        employeeName={me?.name}
+        onVerified={(descriptor) => checkInMutation.mutate(descriptor)}
+      />
     </FadeIn>
   );
 }

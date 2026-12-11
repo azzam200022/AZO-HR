@@ -12,9 +12,19 @@ from lib.dates import aware, today_iso
 from lib.db import db, raw_db
 from lib.employee_backup import backup_http_response
 from lib.employee_photo import employee_photo_response
+from lib.face_recognition import validate_face_descriptor
 from lib.reports import build_report
 from models.auth import AccessCodeResult, SetPasswordPayload
-from models.hr import DeleteResult, Employee, EmployeeCreate, EmployeeCycleSummary, EmployeeReport, EmployeeUpdate
+from models.hr import (
+    DeleteResult,
+    Employee,
+    EmployeeCreate,
+    EmployeeCycleSummary,
+    EmployeeReport,
+    EmployeeUpdate,
+    FaceDescriptorPayload,
+    utcnow,
+)
 
 # Every route in this router is manager-only.
 router = APIRouter(prefix="/employees", tags=["employees"], dependencies=[Depends(require_manager)])
@@ -32,6 +42,8 @@ def _to_model(doc: dict) -> Employee:
     doc["created_at"] = aware(doc.get("created_at"))
     doc["has_photo"] = bool(doc.get("photo_data"))
     doc["has_password"] = bool(doc.get("password_hash"))
+    doc["has_face_descriptor"] = bool(doc.get("face_descriptor"))
+    doc["face_enrolled_at"] = aware(doc.get("face_enrolled_at")) if doc.get("face_enrolled_at") else None
     return Employee(**doc)
 
 
@@ -174,6 +186,31 @@ async def set_employee_password(employee_id: str, payload: SetPasswordPayload):
         {"id": employee_id}, {"$set": {"password_hash": hash_password(payload.password)}}
     )
     return AccessCodeResult(employee_id=employee_id, access_code=employee.get("access_code", ""))
+
+
+@router.post("/{employee_id}/face-descriptor", response_model=Employee)
+async def save_employee_face_descriptor(employee_id: str, payload: FaceDescriptorPayload):
+    """Save or update an employee's 128-d face-api.js descriptor."""
+    await _get_employee_or_404(employee_id)
+    descriptor = validate_face_descriptor(payload.descriptor)
+    await db.employees.update_one(
+        {"id": employee_id},
+        {"$set": {"face_descriptor": descriptor, "face_enrolled_at": utcnow()}},
+    )
+    doc = await _get_employee_or_404(employee_id)
+    return _to_model(doc)
+
+
+@router.delete("/{employee_id}/face-descriptor", response_model=Employee)
+async def delete_employee_face_descriptor(employee_id: str):
+    """Clear an employee's saved face descriptor."""
+    await _get_employee_or_404(employee_id)
+    await db.employees.update_one(
+        {"id": employee_id},
+        {"$unset": {"face_descriptor": "", "face_enrolled_at": ""}},
+    )
+    doc = await _get_employee_or_404(employee_id)
+    return _to_model(doc)
 
 
 @router.put("/{employee_id}", response_model=Employee)

@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Clock, Copy, FileDown, FileText, KeyRound, Loader2, MapPin, Pencil, Plus, Search, Trash2, UserRoundCheck, UserRoundX } from "lucide-react";
+import { Clock, Copy, FileDown, FileText, KeyRound, Loader2, MapPin, Pencil, Plus, ScanFace, Search, Trash2, UserRoundCheck, UserRoundX } from "lucide-react";
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut, getApiOrigin } from "@/lib/api";
 import { preparePhotoData } from "@/lib/photo-upload";
 import { errorText, fmtDate, formatIQD, shiftLabel, todayStr } from "@/lib/format";
@@ -46,6 +46,7 @@ import {
   StatusBadge,
 } from "@/components/shared";
 import EmployeeReportPanel from "@/components/EmployeeReportPanel";
+import FaceCameraDialog from "@/components/FaceCameraDialog";
 
 
 
@@ -109,6 +110,7 @@ export default function Employees() {
   const [form, setForm] = useState<EmployeeForm>(EMPTY_FORM);
   const [deleting, setDeleting] = useState<Employee | null>(null);
   const [reportFor, setReportFor] = useState<Employee | null>(null);
+  const [faceEnrollFor, setFaceEnrollFor] = useState<Employee | null>(null);
   const [selectedAdjustmentsCycle, setSelectedAdjustmentsCycle] =
     useState<CycleMode>("current");
   const [selectedPreviousStart, setSelectedPreviousStart] = useState("");
@@ -570,6 +572,16 @@ export default function Employees() {
                       <Button
                         size="icon-sm"
                         variant="ghost"
+                        className={emp.has_face_descriptor ? "text-teal-700 hover:text-teal-800" : "text-slate-500"}
+                        onClick={() => setFaceEnrollFor(emp)}
+                        data-testid={`enroll-face-btn-${emp.id}`}
+                        title={emp.has_face_descriptor ? "تحديث بصمة الوجه" : "تسجيل بصمة الوجه"}
+                      >
+                        <ScanFace className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
                         onClick={() => openEdit(emp)}
                         data-testid={`edit-employee-btn-${emp.id}`}
                         title="تعديل"
@@ -1019,6 +1031,30 @@ export default function Employees() {
                 </Button>
               </div>
 
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-medium text-slate-500">بصمة الوجه</p>
+                  <div className="mt-1 flex items-center gap-2">
+                    <StatusBadge
+                      tone={reportFor.has_face_descriptor ? "green" : "amber"}
+                      label={reportFor.has_face_descriptor ? "مسجّلة" : "غير مسجلة"}
+                      testid={`employee-face-status-${reportFor.id}`}
+                    />
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100"
+                  onClick={() => setFaceEnrollFor(reportFor)}
+                  data-testid={`enroll-face-details-btn-${reportFor.id}`}
+                >
+                  <ScanFace className="h-4 w-4" />
+                  تسجيل بصمة الوجه
+                </Button>
+              </div>
+
               <div className="grid grid-cols-3 gap-2 border-t border-slate-100 pt-3">
                 <Button
                   type="button"
@@ -1145,6 +1181,17 @@ export default function Employees() {
           />
         </DialogContent>
       </Dialog>
+
+      <FaceCameraDialog
+        mode="enroll"
+        open={faceEnrollFor !== null}
+        onOpenChange={(open) => !open && setFaceEnrollFor(null)}
+        employee={faceEnrollFor}
+        onEnrolled={(updated) => {
+          setFaceEnrollFor(null);
+          setReportFor((current) => (current?.id === updated.id ? updated : current));
+        }}
+      />
 
       <ConfirmDeleteDialog
         open={deleting !== null}

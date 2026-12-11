@@ -14,6 +14,8 @@ export interface Employee {
   phone: string;
   has_photo?: boolean;
   has_password?: boolean;
+  has_face_descriptor?: boolean;
+  face_enrolled_at?: string | null;
   base_salary: number;
   allowances: number;
   hire_date: string;
@@ -131,6 +133,12 @@ export interface WorkLocation {
 
 export interface TrackingConsent {
   enabled: boolean;
+}
+
+export interface FaceDescriptorView {
+  has_face_descriptor: boolean;
+  descriptor: number[] | null;
+  face_enrolled_at: string | null;
 }
 
 export interface AttendanceRecord {
