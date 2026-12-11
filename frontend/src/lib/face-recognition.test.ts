@@ -236,4 +236,62 @@ describe("face-recognition helpers", () => {
     expect(finalRes.livenessPassed).toBe(true);
     expect(finalRes.readyToFinalize).toBe(true);
   });
+
+  it("supports fast descriptor-less intermediate frames then requests descriptor once liveness passes", () => {
+    const session = new LivenessSession();
+    const desc = sampleDescriptor(0.18);
+    const box = { x: 80, y: 40, width: 160, height: 180 };
+
+    // Anchor on frame 1 (already loaded)
+    const f1 = session.observe({
+      score: 0.91,
+      box,
+      videoWidth: 320,
+      videoHeight: 240,
+      positions: makeLandmarks({ earFactor: 0.31 }),
+      descriptor: desc,
+      patch: makePatch(1),
+    });
+    expect(f1.readyToFinalize).toBe(false);
+    expect(session.hasAnchorDescriptor()).toBe(true);
+
+    // Fast landmark-only blink frame (no heavy ResNet descriptor)
+    const f2 = session.observe({
+      score: 0.9,
+      box,
+      videoWidth: 320,
+      videoHeight: 240,
+      positions: makeLandmarks({ earFactor: 0.14 }),
+      descriptor: null,
+      patch: makePatch(2),
+    });
+    expect(f2.readyToFinalize).toBe(false);
+
+    // Frame 3: eyes open + frontal -> liveness passed, requests final descriptor once
+    const f3 = session.observe({
+      score: 0.93,
+      box,
+      videoWidth: 320,
+      videoHeight: 240,
+      positions: makeLandmarks({ earFactor: 0.31 }),
+      descriptor: null,
+      patch: makePatch(3),
+    });
+    expect(f3.livenessPassed).toBe(true);
+    expect(f3.needsDescriptor).toBe(true);
+    expect(f3.readyToFinalize).toBe(false);
+
+    // Final descriptor computed once -> matches anchor -> finalizes immediately
+    const f4 = session.observe({
+      score: 0.93,
+      box,
+      videoWidth: 320,
+      videoHeight: 240,
+      positions: makeLandmarks({ earFactor: 0.31 }),
+      descriptor: [desc[0] + 0.005, ...desc.slice(1)],
+      patch: makePatch(4),
+    });
+    expect(f4.readyToFinalize).toBe(true);
+    expect(f4.descriptor).toBeTruthy();
+  });
 });

@@ -20,6 +20,7 @@ import {
   isFaceMatch,
   isValidFaceDescriptor,
   loadFaceModels,
+  loadLandmarkModels,
   startFrontCameraStream,
   stopCameraStream,
 } from "@/lib/face-recognition";
@@ -47,8 +48,8 @@ type CameraPhase =
   | "verified"
   | "error";
 
-const AUTO_SCAN_POLL_MS = 280;
-const AUTO_SCAN_MAX_TICKS = 48; // ~13.5 seconds of active scanning
+const AUTO_SCAN_POLL_MS = 80;
+const AUTO_SCAN_TIMEOUT_MS = 14_000;
 
 export default function FaceCameraDialog({
   mode,
@@ -160,7 +161,7 @@ export default function FaceCameraDialog({
         if (el && el.readyState >= 2 && el.videoWidth > 0 && el.videoHeight > 0) {
           return el;
         }
-        await new Promise((resolve) => window.setTimeout(resolve, 60));
+        await new Promise((resolve) => window.setTimeout(resolve, 25));
       }
       const fallback = videoElRef.current;
       if (fallback) return fallback;
@@ -180,13 +181,27 @@ export default function FaceCameraDialog({
         retryStreamRef.current = null;
         initialStreamRef.current = null;
 
-        const modelsPromise = loadFaceModels();
-        modelsPromise.catch(() => undefined);
+        // Load lightweight landmark net (~540KB) immediately while full recognition net + warmup finish in background.
+        const landmarkModelsPromise = loadLandmarkModels();
+        landmarkModelsPromise.catch(() => undefined);
+        const fullModelsPromise = loadFaceModels();
+        fullModelsPromise.catch(() => undefined);
+
+        let earlyMissingFaceError: string | null = null;
         const faceViewPromise =
           mode === "verify"
             ? apiGetNoCache<FaceDescriptorView>("/me/face-descriptor")
             : Promise.resolve(null);
-        faceViewPromise.catch(() => undefined);
+        if (mode === "verify") {
+          void faceViewPromise
+            .then((view) => {
+              if (!view?.has_face_descriptor || !isValidFaceDescriptor(view.descriptor)) {
+                earlyMissingFaceError =
+                  "لم يتم تسجيل بصمة الوجه لحسابك بعد — يرجى مراجعة الإدارة لتسجيل بصمة الوجه.";
+              }
+            })
+            .catch(() => undefined);
+        }
 
         const stream = await pendingStream;
         if (cancelled) {
@@ -205,32 +220,35 @@ export default function FaceCameraDialog({
         setPhase("loading_models");
         setStatusMessage("تم فتح الكاميرا — جارٍ تجهيز فحص الملامح والحيوية…");
 
-        const [faceView] = await Promise.all([faceViewPromise, modelsPromise]);
+        await landmarkModelsPromise;
         if (cancelled) return;
 
-        if (
-          mode === "verify" &&
-          (!faceView?.has_face_descriptor || !isValidFaceDescriptor(faceView.descriptor))
-        ) {
+        if (earlyMissingFaceError) {
           cleanupCamera();
-          failStop("لم يتم تسجيل بصمة الوجه لحسابك بعد — يرجى مراجعة الإدارة لتسجيل بصمة الوجه.");
+          failStop(earlyMissingFaceError);
           return;
         }
 
-        const savedDescriptor = mode === "verify" ? faceView!.descriptor! : null;
         setPhase("scanning");
         setStatusMessage(
           mode === "verify"
-            ? "انظر إلى الكاميرا وحرّك رأسك قليلاً أو ارمش للتحقق التلقائي…"
-            : "وجّه وجهك داخل الإطار بوضوح — سيتم التقاط البصمة تلقائياً فور التحقق من الحيوية…",
+            ? "انظر للكاميرا وارمش بعينيك أو حرّك رأسك قليلاً للتحقق الفوري…"
+            : "وجّه وجهك داخل الإطار وارمش بعينيك أو حرّك رأسك قليلاً للحفظ التلقائي…",
         );
 
         let lastGuidance =
           "لم يتم رصد وجه واضح وحيوي أمام الكاميرا — تأكد من الإضاءة الجيدة وعدم استخدام صورة ثابتة.";
         let multipleFacesStops = 0;
+        const scanDeadline = Date.now() + AUTO_SCAN_TIMEOUT_MS;
 
-        for (let tick = 0; tick < AUTO_SCAN_MAX_TICKS; tick += 1) {
+        while (Date.now() < scanDeadline) {
           if (cancelled) return;
+          if (earlyMissingFaceError) {
+            cleanupCamera();
+            failStop(earlyMissingFaceError);
+            return;
+          }
+
           const step = await evaluateLiveFaceStep(video, livenessSession);
           if (cancelled) return;
 
@@ -242,7 +260,7 @@ export default function FaceCameraDialog({
 
             if (step.reason === "multiple_faces") {
               multipleFacesStops += 1;
-              if (multipleFacesStops >= 4) {
+              if (multipleFacesStops >= 5) {
                 cleanupCamera();
                 failStop(`${step.guidance} تم إيقاف العملية.`);
                 return;
@@ -251,7 +269,7 @@ export default function FaceCameraDialog({
               multipleFacesStops = 0;
             }
 
-            if (tick < AUTO_SCAN_MAX_TICKS - 1) {
+            if (Date.now() < scanDeadline) {
               await new Promise((resolve) => {
                 scanTimer = window.setTimeout(resolve, AUTO_SCAN_POLL_MS);
               });
@@ -264,7 +282,14 @@ export default function FaceCameraDialog({
           setLivenessConfirmed(true);
 
           if (mode === "verify") {
-            const { matched } = isFaceMatch(savedDescriptor!, step.descriptor);
+            const faceView = await faceViewPromise;
+            if (cancelled) return;
+            if (!faceView?.has_face_descriptor || !isValidFaceDescriptor(faceView.descriptor)) {
+              cleanupCamera();
+              failStop("لم يتم تسجيل بصمة الوجه لحسابك بعد — يرجى مراجعة الإدارة لتسجيل بصمة الوجه.");
+              return;
+            }
+            const { matched } = isFaceMatch(faceView.descriptor, step.descriptor);
             if (!matched) {
               cleanupCamera();
               failStop("بصمة الوجه غير مطابقة لبصمة الموظف المسجلة — تم إيقاف تسجيل الحضور.");

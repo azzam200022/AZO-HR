@@ -1,10 +1,10 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Clock, Copy, FileDown, FileText, KeyRound, Loader2, MapPin, Pencil, Plus, ScanFace, Search, Trash2, UserRoundCheck, UserRoundX } from "lucide-react";
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut, getApiOrigin } from "@/lib/api";
-import { startFrontCameraStream } from "@/lib/face-recognition";
+import { preloadFaceRecognition, startFrontCameraStream } from "@/lib/face-recognition";
 import { preparePhotoData } from "@/lib/photo-upload";
 import { errorText, fmtDate, formatIQD, shiftLabel, todayStr } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -96,6 +96,12 @@ const EMPTY_FORM: EmployeeForm = {
 };
 
 export default function Employees() {
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      preloadFaceRecognition();
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, []);
   const queryClient = useQueryClient();
   const photoInputRef = useRef<HTMLInputElement>(null);
   const { data: employees = [], isLoading } = useQuery({

@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Link } from "react-router-dom";
 import { CheckCircle2, Clock3, Fingerprint, LogOut, MapPin, ScanFace } from "lucide-react";
 import { apiGet, apiPost } from "@/lib/api";
-import { startFrontCameraStream } from "@/lib/face-recognition";
+import { preloadFaceRecognition, startFrontCameraStream } from "@/lib/face-recognition";
 import { findOpenOvernightRecord } from "@/lib/overnight-attendance";
 import {
   getBackgroundLocationStatus,
@@ -193,6 +193,14 @@ export default function MyAttendance() {
     todayRecord?.status === "present" && Boolean(todayRecord.check_in) && !todayRecord.check_out;
   const canCheckIn =
     !todayRecord || (todayRecord.is_synthetic && todayRecord.status !== "absent");
+
+  useEffect(() => {
+    if (!canCheckIn || !me?.has_face_descriptor) return;
+    const timer = window.setTimeout(() => {
+      preloadFaceRecognition();
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [canCheckIn, me?.has_face_descriptor]);
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["me"] });
 
   const liveNow = live;

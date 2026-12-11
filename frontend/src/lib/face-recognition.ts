@@ -7,8 +7,11 @@ const PATCH_SAMPLE_SIZE = 16;
 type FaceApiModule = typeof import("face-api.js");
 
 let faceApiPromise: Promise<FaceApiModule> | null = null;
+let landmarkModelsPromise: Promise<FaceApiModule> | null = null;
 let modelsLoadPromise: Promise<FaceApiModule> | null = null;
+let modelsWarmedUp = false;
 let analysisCanvas: HTMLCanvasElement | null = null;
+let warmupCanvas: HTMLCanvasElement | null = null;
 
 export interface Point2D {
   x: number;
@@ -35,7 +38,7 @@ export interface LiveFaceObservation {
   videoWidth: number;
   videoHeight: number;
   positions: readonly Point2D[];
-  descriptor: number[];
+  descriptor?: number[] | null;
   patch?: PatchMetrics | null;
 }
 
@@ -232,6 +235,7 @@ export interface LiveFrameEvaluation {
   usable: boolean;
   livenessPassed: boolean;
   readyToFinalize: boolean;
+  needsDescriptor: boolean;
   guidance: string;
   suspectStaticSpoof: boolean;
   descriptor?: number[];
@@ -240,8 +244,8 @@ export interface LiveFrameEvaluation {
 
 /**
  * Multi-frame clarity + anti-spoofing liveness tracker.
- * Rejects static photos / frozen frames while letting live humans pass automatically
- * within ~1.5-2.5 seconds via natural eye blink, lip movement, or micro head turn/nod.
+ * Designed to run at ~10-15 FPS using lightweight landmark tracking so natural blinks
+ * and micro head turns succeed immediately on the first try while blocking static photos.
  */
 export class LivenessSession {
   private frameCount = 0;
@@ -280,14 +284,18 @@ export class LivenessSession {
     this.lastMar = 0;
   }
 
+  hasAnchorDescriptor(): boolean {
+    return this.anchorDescriptor !== null;
+  }
+
   isLikelyStaticSpoof(): boolean {
-    if (this.frameCount >= 4 && this.maxPatchDiff < 0.75) return true;
+    if (this.frameCount >= 4 && this.patchComparisons > 0 && this.maxPatchDiff < 0.75) return true;
     return this.staticLandmarkFrames >= 6 && !this.hasFacialMotion();
   }
 
   private hasDynamicFrames(): boolean {
     if (this.patchComparisons > 0) {
-      return this.maxPatchDiff >= 1.0;
+      return this.maxPatchDiff >= 0.9;
     }
     return true;
   }
@@ -297,14 +305,14 @@ export class LivenessSession {
     const minEar = Math.min(...this.earValues);
     const maxEar = Math.max(...this.earValues);
     const earSpan = maxEar - minEar;
-    const blinkDetected = earSpan >= 0.042 || (minEar <= 0.225 && earSpan >= 0.032);
+    const blinkDetected = earSpan >= 0.036 || (minEar <= 0.23 && earSpan >= 0.028);
 
     const yawSpan = Math.max(...this.yawValues) - Math.min(...this.yawValues);
     const pitchSpan = Math.max(...this.pitchValues) - Math.min(...this.pitchValues);
-    const head3dMotion = yawSpan >= 0.075 || pitchSpan >= 0.065;
+    const head3dMotion = yawSpan >= 0.06 || pitchSpan >= 0.055;
 
     const marSpan = Math.max(...this.marValues) - Math.min(...this.marValues);
-    const mouthMotion = marSpan >= 0.048;
+    const mouthMotion = marSpan >= 0.042;
 
     return blinkDetected || head3dMotion || mouthMotion;
   }
@@ -315,6 +323,7 @@ export class LivenessSession {
         usable: false,
         livenessPassed: false,
         readyToFinalize: false,
+        needsDescriptor: false,
         guidance: "الوجه غير واضح بما يكفي — اقترب قليلاً وحسّن الإضاءة.",
         suspectStaticSpoof: false,
       };
@@ -322,11 +331,12 @@ export class LivenessSession {
 
     const widthRatio = obs.box.width / Math.max(1, obs.videoWidth);
     const heightRatio = obs.box.height / Math.max(1, obs.videoHeight);
-    if (widthRatio < 0.17 || heightRatio < 0.19) {
+    if (widthRatio < 0.16 || heightRatio < 0.18) {
       return {
         usable: false,
         livenessPassed: false,
         readyToFinalize: false,
+        needsDescriptor: false,
         guidance: "اقترب قليلاً من الكاميرا ليظهر وجهك بوضوح داخل الإطار.",
         suspectStaticSpoof: false,
       };
@@ -343,35 +353,39 @@ export class LivenessSession {
         usable: false,
         livenessPassed: false,
         readyToFinalize: false,
+        needsDescriptor: false,
         guidance: "ضع وجهك بالكامل في منتصف الإطار البيضاوي.",
         suspectStaticSpoof: false,
       };
     }
 
     if (obs.patch) {
-      if (obs.patch.meanBrightness < 38) {
+      if (obs.patch.meanBrightness < 35) {
         return {
           usable: false,
           livenessPassed: false,
           readyToFinalize: false,
+          needsDescriptor: false,
           guidance: "الإضاءة منخفضة جداً — انتقل لمكان أكثر إضاءة لالتقاط الملامح.",
           suspectStaticSpoof: false,
         };
       }
-      if (obs.patch.meanBrightness > 235) {
+      if (obs.patch.meanBrightness > 236) {
         return {
           usable: false,
           livenessPassed: false,
           readyToFinalize: false,
+          needsDescriptor: false,
           guidance: "الإضاءة قوية أو هناك انعكاس شديد — ابتعد عن الضوء المباشر.",
           suspectStaticSpoof: false,
         };
       }
-      if (obs.patch.lumaStdDev < 10.5 || obs.patch.edgeSharpness < 2.0) {
+      if (obs.patch.lumaStdDev < 10.0 || obs.patch.edgeSharpness < 1.9) {
         return {
           usable: false,
           livenessPassed: false,
           readyToFinalize: false,
+          needsDescriptor: false,
           guidance: "تفاصيل الوجه ضبابية أو غير واضحة — ثبّت الهاتف ووضح ملامح الوجه.",
           suspectStaticSpoof: true,
         };
@@ -384,51 +398,60 @@ export class LivenessSession {
         usable: false,
         livenessPassed: false,
         readyToFinalize: false,
+        needsDescriptor: false,
         guidance: "أبقِ رأسك مستقيماً أمام الكاميرا.",
         suspectStaticSpoof: false,
       };
     }
 
-    if (Math.abs(yawRatio) > 0.42 || pitchRatio < 0.16 || pitchRatio > 0.72) {
+    if (Math.abs(yawRatio) > 0.44 || pitchRatio < 0.14 || pitchRatio > 0.74) {
       return {
         usable: false,
         livenessPassed: false,
         readyToFinalize: false,
+        needsDescriptor: false,
         guidance: "انظر مباشرة نحو الكاميرا لتصبح جميع الملامح واضحة.",
         suspectStaticSpoof: false,
       };
     }
 
-    if (!isValidFaceDescriptor(obs.descriptor)) {
-      return {
-        usable: false,
-        livenessPassed: false,
-        readyToFinalize: false,
-        guidance: "جارٍ إعادة فحص ملامح الوجه…",
-        suspectStaticSpoof: false,
-      };
-    }
+    const validDescriptor =
+      obs.descriptor && isValidFaceDescriptor(obs.descriptor) ? obs.descriptor : null;
 
-    if (this.anchorDescriptor) {
-      const drift = euclideanDistance(this.anchorDescriptor, obs.descriptor);
-      if (drift > 0.46) {
-        // Person or photo was swapped mid-check; reset liveness sequence cleanly.
-        this.reset();
-        return {
-          usable: false,
-          livenessPassed: false,
-          readyToFinalize: false,
-          guidance: "تغيّر الوجه أمام الكاميرا — ثبّت وجهاً واحداً فقط وأعد التحقق.",
-          suspectStaticSpoof: true,
-        };
+    if (validDescriptor) {
+      if (this.anchorDescriptor) {
+        const drift = euclideanDistance(this.anchorDescriptor, validDescriptor);
+        if (drift > 0.46) {
+          this.reset();
+          return {
+            usable: false,
+            livenessPassed: false,
+            readyToFinalize: false,
+            needsDescriptor: false,
+            guidance: "تغيّر الوجه أمام الكاميرا — ثبّت وجهاً واحداً فقط وأعد التحقق.",
+            suspectStaticSpoof: true,
+          };
+        }
+      } else {
+        this.anchorDescriptor = validDescriptor;
       }
-    } else {
-      this.anchorDescriptor = obs.descriptor;
     }
 
     if (obs.patch) {
       if (this.prevPatch) {
         const diff = patchMeanAbsoluteDiff(this.prevPatch, obs.patch.lumaPatch);
+        // Sudden extreme full-face luminance jump suggests swapping a photo mid-check.
+        if (diff > 45 && this.frameCount >= 2) {
+          this.reset();
+          return {
+            usable: false,
+            livenessPassed: false,
+            readyToFinalize: false,
+            needsDescriptor: false,
+            guidance: "حدث تغيّر مفاجئ أمام الكاميرا — أعد توسيط وجهك للتحقق.",
+            suspectStaticSpoof: true,
+          };
+        }
         this.patchComparisons += 1;
         this.maxPatchDiff = Math.max(this.maxPatchDiff, diff);
         if (diff < 0.75) {
@@ -451,7 +474,7 @@ export class LivenessSession {
         Math.abs(ear - this.lastEar) +
         Math.abs(yawRatio - this.lastYaw) +
         Math.abs(mar - this.lastMar);
-      if (landmarkDelta < 0.014) {
+      if (landmarkDelta < 0.013) {
         this.staticLandmarkFrames += 1;
       } else {
         this.staticLandmarkFrames = Math.max(0, this.staticLandmarkFrames - 1);
@@ -461,17 +484,23 @@ export class LivenessSession {
     this.lastYaw = yawRatio;
     this.lastMar = mar;
 
-    const frontalClear = Math.abs(yawRatio) <= 0.28 && ear >= 0.195;
-    if (frontalClear && obs.score >= this.bestScore) {
-      this.bestDescriptor = obs.descriptor;
+    const frontalClear = Math.abs(yawRatio) <= 0.3 && ear >= 0.19;
+    if (frontalClear && validDescriptor && obs.score >= this.bestScore) {
+      this.bestDescriptor = validDescriptor;
       this.bestScore = obs.score;
     }
 
-    if (this.frameCount >= 4 && this.frozenPatchFrames >= this.frameCount - 1 && this.maxPatchDiff < 0.75) {
+    if (
+      this.frameCount >= 4 &&
+      this.patchComparisons >= 3 &&
+      this.frozenPatchFrames >= this.frameCount - 1 &&
+      this.maxPatchDiff < 0.75
+    ) {
       return {
         usable: true,
         livenessPassed: false,
         readyToFinalize: false,
+        needsDescriptor: false,
         guidance: "الصورة تبدو ثابتة جداً — يجب وجود شخص حي أمام الكاميرا وليس صورة.",
         suspectStaticSpoof: true,
       };
@@ -483,21 +512,25 @@ export class LivenessSession {
         usable: true,
         livenessPassed: false,
         readyToFinalize: false,
+        needsDescriptor: false,
         guidance:
-          this.frameCount >= 4 && this.staticLandmarkFrames >= 3
+          this.frameCount >= 5 && this.staticLandmarkFrames >= 4
             ? "لم تُرصد حركة حيوية — ارمش بعينيك أو حرّك رأسك قليلاً (لا تستخدم صورة ثابتة)."
-            : "ارمش بعينيك أو حرّك رأسك قليلاً للتحقق من الحيوية ثم سيتم الالتقاط تلقائياً…",
-        suspectStaticSpoof: this.staticLandmarkFrames >= 4,
+            : "ارمش بعينيك أو حرّك رأسك قليلاً للتحقق الفوري…",
+        suspectStaticSpoof: this.staticLandmarkFrames >= 5,
       };
     }
 
-    const finalDescriptor = frontalClear ? obs.descriptor : this.bestDescriptor;
+    const finalDescriptor = frontalClear ? validDescriptor : null;
     if (!finalDescriptor) {
       return {
         usable: true,
         livenessPassed: true,
         readyToFinalize: false,
-        guidance: "تم التحقق من الحيوية — انظر مباشرةً وافتح عينيك لحظة لإتمام الالتقاط تلقائياً…",
+        needsDescriptor: frontalClear,
+        guidance: frontalClear
+          ? "تم التحقق من الحيوية — جارٍ إتمام المطابقة تلقائياً…"
+          : "تم التحقق من الحيوية — انظر مباشرةً وافتح عينيك لحظة…",
         suspectStaticSpoof: false,
       };
     }
@@ -506,6 +539,7 @@ export class LivenessSession {
       usable: true,
       livenessPassed: true,
       readyToFinalize: true,
+      needsDescriptor: false,
       guidance: "تم التحقق من الحيوية ووضوح الملامح — جارٍ التنفيذ تلقائياً…",
       suspectStaticSpoof: false,
       descriptor: finalDescriptor,
@@ -524,28 +558,51 @@ async function getFaceApi(): Promise<FaceApiModule> {
   return faceApiPromise;
 }
 
-async function loadAllFaceNets(faceapi: FaceApiModule, modelUrl: string): Promise<void> {
+async function loadFastDetectorAndLandmarks(faceapi: FaceApiModule, modelUrl: string): Promise<void> {
   await Promise.all([
     faceapi.nets.tinyFaceDetector.loadFromUri(modelUrl),
     faceapi.nets.faceLandmark68Net.loadFromUri(modelUrl),
-    faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl),
   ]);
 }
 
-export async function loadFaceModels(baseUrl?: string): Promise<FaceApiModule> {
-  if (!modelsLoadPromise) {
-    modelsLoadPromise = withTimeout(
+async function loadRecognitionNet(faceapi: FaceApiModule, modelUrl: string): Promise<void> {
+  await faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl);
+}
+
+async function warmUpFaceNets(faceapi: FaceApiModule): Promise<void> {
+  if (modelsWarmedUp || typeof document === "undefined") return;
+  modelsWarmedUp = true;
+  try {
+    if (!warmupCanvas) {
+      warmupCanvas = document.createElement("canvas");
+      warmupCanvas.width = 128;
+      warmupCanvas.height = 128;
+    }
+    await faceapi
+      .detectSingleFace(
+        warmupCanvas,
+        new faceapi.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.9 }),
+      )
+      .withFaceLandmarks()
+      .withFaceDescriptor();
+  } catch {
+    // Non-fatal: real camera path still works even if warmup tensor allocation fails.
+  }
+}
+
+export async function loadLandmarkModels(baseUrl?: string): Promise<FaceApiModule> {
+  if (!landmarkModelsPromise) {
+    landmarkModelsPromise = withTimeout(
       (async () => {
         const faceapi = await getFaceApi();
         const modelUrl = getFaceModelsBaseUrl(baseUrl);
         try {
-          await loadAllFaceNets(faceapi, modelUrl);
+          await loadFastDetectorAndLandmarks(faceapi, modelUrl);
         } catch (firstError) {
-          // Some older mobile WebViews fail initializing WebGL tensors; fall back to CPU backend cleanly.
           try {
             if (faceapi.tf.getBackend() !== "cpu") {
               faceapi.tf.setBackend("cpu");
-              await loadAllFaceNets(faceapi, modelUrl);
+              await loadFastDetectorAndLandmarks(faceapi, modelUrl);
             } else {
               throw firstError;
             }
@@ -558,11 +615,51 @@ export async function loadFaceModels(baseUrl?: string): Promise<FaceApiModule> {
       MODEL_LOAD_TIMEOUT_MS,
       "استغرق تجهيز نماذج بصمة الوجه وقتاً طويلاً — تحقق من الاتصال ثم أعد المحاولة.",
     ).catch((error) => {
+      landmarkModelsPromise = null;
+      throw error;
+    });
+  }
+  return landmarkModelsPromise;
+}
+
+export async function loadFaceModels(baseUrl?: string): Promise<FaceApiModule> {
+  if (!modelsLoadPromise) {
+    modelsLoadPromise = withTimeout(
+      (async () => {
+        const faceapi = await loadLandmarkModels(baseUrl);
+        const modelUrl = getFaceModelsBaseUrl(baseUrl);
+        try {
+          await loadRecognitionNet(faceapi, modelUrl);
+        } catch (firstError) {
+          // Some older mobile WebViews fail initializing WebGL tensors; fall back to CPU backend cleanly.
+          try {
+            if (faceapi.tf.getBackend() !== "cpu") {
+              faceapi.tf.setBackend("cpu");
+              await loadFastDetectorAndLandmarks(faceapi, modelUrl);
+              await loadRecognitionNet(faceapi, modelUrl);
+            } else {
+              throw firstError;
+            }
+          } catch {
+            throw new Error("تعذّر تحميل نماذج بصمة الوجه — تحقق من اتصال الإنترنت ثم أعد المحاولة.");
+          }
+        }
+        await warmUpFaceNets(faceapi);
+        return faceapi;
+      })(),
+      MODEL_LOAD_TIMEOUT_MS,
+      "استغرق تجهيز نماذج بصمة الوجه وقتاً طويلاً — تحقق من الاتصال ثم أعد المحاولة.",
+    ).catch((error) => {
       modelsLoadPromise = null;
       throw error;
     });
   }
   return modelsLoadPromise;
+}
+
+export function preloadFaceRecognition(): void {
+  if (typeof window === "undefined") return;
+  loadFaceModels().catch(() => undefined);
 }
 
 export function cameraErrorToArabic(error: unknown): string {
@@ -602,6 +699,8 @@ export async function openFrontCameraStream(): Promise<MediaStream> {
         audio: false,
         video: {
           facingMode: { ideal: "user" },
+          width: { ideal: 640 },
+          height: { ideal: 480 },
         },
       });
     } catch (error) {
@@ -610,7 +709,14 @@ export async function openFrontCameraStream(): Promise<MediaStream> {
           ? String((error as { name?: unknown }).name ?? "")
           : "";
       if (name === "OverconstrainedError") {
-        return await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+        try {
+          return await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: { facingMode: { ideal: "user" } },
+          });
+        } catch {
+          return await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+        }
       }
       throw error;
     }
@@ -671,14 +777,13 @@ export async function evaluateLiveFaceStep(
     };
   }
 
-  const faceapi = await loadFaceModels();
+  const faceapi = await loadLandmarkModels();
   const detections = await faceapi
     .detectAllFaces(
       video,
-      new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 }),
+      new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.45 }),
     )
-    .withFaceLandmarks()
-    .withFaceDescriptors();
+    .withFaceLandmarks();
 
   if (detections.length === 0) {
     return {
@@ -711,15 +816,62 @@ export async function evaluateLiveFaceStep(
     height: det.detection.box.height,
   };
   const patch = extractFacePatchMetrics(video, box);
-  const evaluation = session.observe({
+
+  // Only compute heavy ResNet descriptor on the initial anchor frame (if recognition net is ready)
+  // or when liveness has completed — keeping the live tracking loop ~10x faster on mobile.
+  let frameDescriptor: number[] | null = null;
+  const recognitionReady = Boolean(faceapi.nets.faceRecognitionNet.isLoaded);
+  if (!session.hasAnchorDescriptor() && recognitionReady) {
+    const descRes = await faceapi
+      .detectSingleFace(
+        video,
+        new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.45 }),
+      )
+      .withFaceLandmarks()
+      .withFaceDescriptor();
+    if (descRes) {
+      frameDescriptor = Array.from(descRes.descriptor);
+    }
+  }
+
+  let evaluation = session.observe({
     score: det.detection.score,
     box,
     videoWidth: video.videoWidth,
     videoHeight: video.videoHeight,
     positions: det.landmarks.positions,
-    descriptor: Array.from(det.descriptor),
+    descriptor: frameDescriptor,
     patch,
   });
+
+  if (evaluation.needsDescriptor) {
+    const fullApi = await loadFaceModels();
+    const finalDet = await fullApi
+      .detectSingleFace(
+        video,
+        new fullApi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.45 }),
+      )
+      .withFaceLandmarks()
+      .withFaceDescriptor();
+    if (finalDet) {
+      const finalBox: FaceBox = {
+        x: finalDet.detection.box.x,
+        y: finalDet.detection.box.y,
+        width: finalDet.detection.box.width,
+        height: finalDet.detection.box.height,
+      };
+      const finalPatch = extractFacePatchMetrics(video, finalBox);
+      evaluation = session.observe({
+        score: finalDet.detection.score,
+        box: finalBox,
+        videoWidth: video.videoWidth,
+        videoHeight: video.videoHeight,
+        positions: finalDet.landmarks.positions,
+        descriptor: Array.from(finalDet.descriptor),
+        patch: finalPatch,
+      });
+    }
+  }
 
   if (evaluation.readyToFinalize && evaluation.descriptor) {
     return {
