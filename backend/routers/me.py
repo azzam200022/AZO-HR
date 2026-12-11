@@ -16,6 +16,7 @@ from pymongo.errors import DuplicateKeyError
 
 from lib.auth import Principal, hash_password, require_employee, verify_password
 from lib.employee_photo import employee_photo_response, product_photo_response
+from lib.face_recognition import verify_employee_face
 from lib.attendance_calendar import daily_attendance_records
 from lib.cycle import cycle_label, employee_pay_cycles, resolve_cycle_bounds
 from lib.dates import aware, current_month, now_time, now_utc, today_iso
@@ -47,6 +48,7 @@ from models.hr import (
     EmployeeProductUpdate,
     EmployeeProductView,
     EmployeeReport,
+    FaceDescriptorView,
     ProductExpiryBatch,
     ProductExpiryBatchView,
     ProductExpiryBatchUpdate,
@@ -115,7 +117,22 @@ async def my_profile(principal: Principal = Depends(require_employee)):
     doc["created_at"] = aware(doc.get("created_at"))
     doc["has_photo"] = bool(doc.get("photo_data"))
     doc["has_password"] = bool(doc.get("password_hash"))
+    doc["has_face_descriptor"] = bool(doc.get("face_descriptor"))
+    doc["face_enrolled_at"] = aware(doc.get("face_enrolled_at")) if doc.get("face_enrolled_at") else None
     return Employee(**doc)
+
+
+@router.get("/face-descriptor", response_model=FaceDescriptorView)
+async def my_face_descriptor(principal: Principal = Depends(require_employee)):
+    """Return the signed-in employee's saved face descriptor for on-device face-api.js comparison."""
+    doc = await _my_employee(principal)
+    descriptor = doc.get("face_descriptor") or None
+    enrolled_at = aware(doc.get("face_enrolled_at")) if doc.get("face_enrolled_at") else None
+    return FaceDescriptorView(
+        has_face_descriptor=bool(descriptor),
+        descriptor=descriptor,
+        face_enrolled_at=enrolled_at,
+    )
 
 
 @router.post("/password", response_model=SelfPasswordResult)
@@ -250,6 +267,7 @@ async def my_attendance(principal: Principal = Depends(require_employee)):
 async def my_check_in(payload: SelfPunch, principal: Principal = Depends(require_employee)):
     employee = await _my_employee(principal)
     require_tracking_consent(employee)
+    verify_employee_face(employee, payload.face_descriptor, require_enrolled=True)
     if payload.lat is not None or payload.lng is not None:
         require_fresh_location_timestamp(payload.location_timestamp_ms)
     return await punch_in(
