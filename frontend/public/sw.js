@@ -157,7 +157,50 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  if (!url.pathname.startsWith(assetsPath)) return
+  if (url.pathname === introVideoPath) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(CACHE_NAME)
+        const cached = await cache.match(introVideoUrl)
+        if (!cached) {
+          const response = await fetch(request)
+          if (response.status === 200 && response.type === 'basic') {
+            await cache.put(introVideoUrl, response.clone())
+          }
+          return response
+        }
+        const rangeHeader = request.headers.get('range')
+        if (!rangeHeader) return cached
+        const buffer = await cached.arrayBuffer()
+        const match = /bytes=(\d+)-(\d*)/.exec(rangeHeader)
+        if (!match) return cached
+        const start = Number(match[1])
+        const end = match[2]
+          ? Math.min(Number(match[2]), buffer.byteLength - 1)
+          : buffer.byteLength - 1
+        if (!Number.isFinite(start) || start >= buffer.byteLength || end < start) {
+          return new Response(null, {
+            status: 416,
+            headers: { 'Content-Range': `bytes */${buffer.byteLength}` },
+          })
+        }
+        const slice = buffer.slice(start, end + 1)
+        return new Response(slice, {
+          status: 206,
+          statusText: 'Partial Content',
+          headers: {
+            'Content-Type': cached.headers.get('Content-Type') || 'video/mp4',
+            'Content-Range': `bytes ${start}-${end}/${buffer.byteLength}`,
+            'Content-Length': String(slice.byteLength),
+            'Accept-Ranges': 'bytes',
+          },
+        })
+      })(),
+    )
+    return
+  }
+
+  if (!url.pathname.startsWith(assetsPath) && !url.pathname.startsWith(modelsPath)) return
 
   event.respondWith(
     (async () => {

@@ -1,3 +1,4 @@
+import { whenIntroDone } from "./intro-gate";
 export const FACE_DESCRIPTOR_LENGTH = 128;
 export const FACE_MATCH_THRESHOLD = 0.55;
 const CAMERA_OPEN_TIMEOUT_MS = 15_000;
@@ -572,6 +573,7 @@ async function loadRecognitionNet(faceapi: FaceApiModule, modelUrl: string): Pro
 async function warmUpFaceNets(faceapi: FaceApiModule): Promise<void> {
   if (modelsWarmedUp || typeof document === "undefined") return;
   modelsWarmedUp = true;
+  await new Promise((resolve) => window.setTimeout(resolve, 120));
   try {
     if (!warmupCanvas) {
       warmupCanvas = document.createElement("canvas");
@@ -659,7 +661,19 @@ export async function loadFaceModels(baseUrl?: string): Promise<FaceApiModule> {
 
 export function preloadFaceRecognition(): void {
   if (typeof window === "undefined") return;
-  loadFaceModels().catch(() => undefined);
+  whenIntroDone(() => {
+    const startLoad = () => {
+      loadFaceModels().catch(() => undefined);
+    };
+    const idleApi = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    };
+    if (typeof idleApi.requestIdleCallback === "function") {
+      idleApi.requestIdleCallback(startLoad, { timeout: 2_500 });
+    } else {
+      window.setTimeout(startLoad, 300);
+    }
+  });
 }
 
 export function cameraErrorToArabic(error: unknown): string {
