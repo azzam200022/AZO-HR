@@ -1,3 +1,5 @@
+import { Capacitor } from "@capacitor/core";
+import { API_ORIGIN } from "./api";
 import { whenIntroDone } from "./intro-gate";
 export const FACE_DESCRIPTOR_LENGTH = 128;
 export const FACE_MATCH_THRESHOLD = 0.55;
@@ -43,7 +45,14 @@ export interface LiveFaceObservation {
   patch?: PatchMetrics | null;
 }
 
-export function getFaceModelsBaseUrl(baseUrl: string = import.meta.env.BASE_URL ?? "/"): string {
+export function getFaceModelsBaseUrl(
+  baseUrl: string = import.meta.env.BASE_URL ?? "/",
+  isAndroidNative: boolean = Capacitor.getPlatform() === "android",
+  apiOrigin: string = API_ORIGIN,
+): string {
+  if (isAndroidNative && apiOrigin) {
+    return `${apiOrigin}/models`;
+  }
   const normalized = baseUrl.trim() || "/";
   const prefix = normalized.endsWith("/") ? normalized : `${normalized}/`;
   return `${prefix}models`;

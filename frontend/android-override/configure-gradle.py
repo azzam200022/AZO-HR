@@ -3,6 +3,7 @@
 
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -149,8 +150,13 @@ def main() -> None:
         raise SystemExit("Could not set Android versionCode in app/build.gradle")
 
     text, name_count = re.subn(
-        r'(?m)^(\s*versionName)\s+"[^"]+"\s*$',
-        lambda match: f'{match.group(1)} "{version_name}"',
+        r'(?m)^([ \t]*versionName)\s+"[^"]+"\s*$',
+        lambda match: (
+            f'{match.group(1)} "{version_name}"\n'
+            f'        ndk {{\n'
+            f'            abiFilters "arm64-v8a", "armeabi-v7a"\n'
+            f'        }}'
+        ),
         text,
         count=1,
     )
@@ -176,6 +182,27 @@ def main() -> None:
     text = text.replace(needle, replacement, 1)
 
     gradle_file.write_text(text, encoding="utf-8")
+
+    # Strip large ML weights (loaded over HTTPS on Android and HTTP-cached) and web-only PWA files
+    # from the bundled Capacitor assets so APK/AAB stays lean and DEX share remains well above 25%.
+    public_assets = Path("android/app/src/main/assets/public")
+    if public_assets.is_dir():
+        models_dir = public_assets / "models"
+        if models_dir.is_dir():
+            shutil.rmtree(models_dir)
+        for web_only in (
+            "pwa-192.png",
+            "pwa-512.png",
+            "apple-touch-icon.png",
+            "sw.js",
+            "manifest.webmanifest",
+            "favicon.ico",
+            "favicon-16x16.png",
+            "favicon-32x32.png",
+        ):
+            target = public_assets / web_only
+            if target.is_file():
+                target.unlink()
 
     github_output = os.environ.get("GITHUB_OUTPUT", "").strip()
     if github_output:

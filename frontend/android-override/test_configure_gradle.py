@@ -42,6 +42,10 @@ class ConfigureGradleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "android/app/src/main").mkdir(parents=True)
+            (root / "android/app/src/main/assets/public/models").mkdir(parents=True)
+            (root / "android/app/src/main/assets/public/models/face_recognition_model-shard1").write_bytes(b"weights")
+            (root / "android/app/src/main/assets/public/pwa-512.png").write_bytes(b"png")
+            (root / "android/app/src/main/assets/public/index.html").write_text("<html></html>", encoding="utf-8")
             (root / "android/app/src/main/AndroidManifest.xml").write_text(
                 '<manifest package="com.azzam200022.azo"><application></application></manifest>',
                 encoding="utf-8",
@@ -77,6 +81,10 @@ class ConfigureGradleTests(unittest.TestCase):
             self.assertIn("versionCode 1805873401", gradle)
             self.assertIn('versionName "0.0.297"', gradle)
             self.assertIn("signingConfig signingConfigs.release", gradle)
+            self.assertIn('abiFilters "arm64-v8a", "armeabi-v7a"', gradle)
+            self.assertFalse((root / "android/app/src/main/assets/public/models").exists())
+            self.assertFalse((root / "android/app/src/main/assets/public/pwa-512.png").exists())
+            self.assertTrue((root / "android/app/src/main/assets/public/index.html").is_file())
 
             outputs = gh_output.read_text(encoding="utf-8")
             self.assertIn("version_code=1805873401", outputs)
