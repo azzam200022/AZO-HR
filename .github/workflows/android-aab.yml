@@ -132,6 +132,21 @@ jobs:
           ANDROID_KEYSTORE_FILE="$keystore_path" ./gradlew bundleRelease --no-daemon
           test -s app/build/outputs/bundle/release/app-release.aab
 
+      - name: Report AAB DEX size ratio
+        working-directory: frontend/android
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("app/build/outputs/bundle/release/app-release.aab") as z:
+              infos = z.infolist()
+              tot_c = sum(i.compress_size for i in infos)
+              tot_u = sum(i.file_size for i in infos)
+              dex_c = sum(i.compress_size for i in infos if i.filename.startswith("base/dex/") and i.filename.endswith(".dex"))
+              dex_u = sum(i.file_size for i in infos if i.filename.startswith("base/dex/") and i.filename.endswith(".dex"))
+              print(f"AAB total compressed: {tot_c/1024/1024:.2f} MB | DEX compressed: {dex_c/1024/1024:.2f} MB ({dex_c/tot_c*100:.2f}%)")
+              print(f"AAB total raw: {tot_u/1024/1024:.2f} MB | DEX raw: {dex_u/1024/1024:.2f} MB ({dex_u/tot_u*100:.2f}%)")
+          PY
+
       - name: Upload signed AAB artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4

@@ -77,6 +77,7 @@ describe("face-recognition helpers", () => {
     expect(getFaceModelsBaseUrl("/")).toBe("/models");
     expect(getFaceModelsBaseUrl("/AZO-HR/")).toBe("/AZO-HR/models");
     expect(getFaceModelsBaseUrl("/AZO-HR")).toBe("/AZO-HR/models");
+    expect(getFaceModelsBaseUrl("/", true, "https://api.example.com")).toBe("https://api.example.com/models");
   });
 
   it("validates 128-dimension descriptors and rejects invalid vectors", () => {

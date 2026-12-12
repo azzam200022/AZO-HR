@@ -184,11 +184,12 @@ if FRONTEND_INDEX.is_file():
             raise HTTPException(status_code=404, detail="Not Found")
 
         if requested_file.is_file():
-            headers = (
-                {"Cache-Control": "no-store"}
-                if requested_file == FRONTEND_INDEX.resolve()
-                else None
-            )
+            if requested_file == FRONTEND_INDEX.resolve():
+                headers = {"Cache-Control": "no-store"}
+            elif asset_path.startswith("models/"):
+                headers = {"Cache-Control": "public, max-age=604800"}
+            else:
+                headers = None
             return FileResponse(requested_file, headers=headers)
 
         # Client-side routes such as /employees and /me/profile belong to React Router.
