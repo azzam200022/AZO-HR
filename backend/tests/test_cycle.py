@@ -145,6 +145,7 @@ async def test_build_report_scopes_to_selected_cycle_and_supports_stored_payroll
         "allowances": 0,
         "monthly_leave_quota": 2,
         "status": "active",
+        "created_at": "2026-01-01T00:00:00Z",
     }
 
     class _FakeCursor:
