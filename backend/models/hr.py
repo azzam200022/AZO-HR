@@ -569,6 +569,8 @@ class Notification(BaseModel):
         "payroll",
         "leave_request",
         "leave_status",
+        "deduction_request",
+        "deduction_status",
         "shift_reminder",
         "product_expiry",
         "device_change",
@@ -836,6 +838,7 @@ class DashboardStats(BaseModel):
     absent_employees_month: int = 0
     absence_deduction_month: float = 0
     pending_leaves: int
+    pending_deductions: int = 0
     payroll_month: str
     payroll_total: float
     attendance_trend: list[TrendPoint]
@@ -860,3 +863,53 @@ class SelfPasswordChange(BaseModel):
 class SelfPasswordResult(BaseModel):
     ok: bool = True
     has_password: bool = True
+
+
+class SalaryDeductionRequest(BaseModel):
+    id: str = Field(default_factory=_uuid)
+    employee_id: str
+    employee_name: str = ""
+    amount: float = Field(gt=0)
+    reason: str = ""
+    date: str = ""  # YYYY-MM-DD
+    cycle_start: str = ""
+    cycle_end: str = ""
+    status: Literal["pending", "approved", "rejected"] = "pending"
+    manager_note: str = ""
+    adjustment_id: str = ""
+    available_net: float | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+    reviewed_at: datetime | None = None
+
+
+class SelfSalaryDeductionCreate(BaseModel):
+    amount: float = Field(gt=0)
+    reason: str = Field(default="", max_length=300)
+
+
+class SalaryDeductionReview(BaseModel):
+    status: Literal["approved", "rejected"] | None = None
+    manager_note: str | None = Field(default=None, max_length=300)
+
+
+class SalaryDeductionSummary(BaseModel):
+    cycle_start: str
+    cycle_end: str
+    cycle_status: Literal["unpaid", "draft", "pending_receipt", "paid"] = "unpaid"
+    can_request: bool = True
+    blocked_reason: str = ""
+    base_salary: float = 0
+    allowances: float = 0
+    bonus_total: float = 0
+    late_deduction: float = 0
+    absence_deduction: float = 0
+    manual_deductions: float = 0
+    adjustment_deductions: float = 0
+    pending_requests_total: float = 0
+    current_net: float = 0
+    available_net: float = 0
+
+
+class MySalaryDeductionsResponse(BaseModel):
+    summary: SalaryDeductionSummary
+    requests: list[SalaryDeductionRequest]

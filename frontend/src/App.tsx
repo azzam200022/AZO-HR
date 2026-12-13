@@ -138,6 +138,14 @@ function Shell() {
             }
           />
           <Route
+            path="/requests"
+            element={
+              <ManagerOnly>
+                <Leaves />
+              </ManagerOnly>
+            }
+          />
+          <Route
             path="/payroll"
             element={
               <ManagerOnly>
@@ -206,6 +214,14 @@ function Shell() {
           />
           <Route
             path="/me/leaves"
+            element={
+              <EmployeeOnly>
+                <MyLeaves />
+              </EmployeeOnly>
+            }
+          />
+          <Route
+            path="/me/requests"
             element={
               <EmployeeOnly>
                 <MyLeaves />

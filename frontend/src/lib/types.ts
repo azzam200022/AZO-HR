@@ -325,7 +325,7 @@ export interface Adjustment {
 
 export interface AppNotification {
   id: string;
-  kind: "late" | "left_site" | "returned_site" | "message" | "bonus" | "deduction" | "attendance" | "payroll" | "leave_request" | "leave_status" | "shift_reminder" | "product_expiry" | "device_change" | "account_deletion";
+  kind: "late" | "left_site" | "returned_site" | "message" | "bonus" | "deduction" | "attendance" | "payroll" | "leave_request" | "leave_status" | "deduction_request" | "deduction_status" | "shift_reminder" | "product_expiry" | "device_change" | "account_deletion";
   audience: "manager" | "employee";
   employee_id: string;
   employee_name: string;
@@ -450,6 +450,7 @@ export interface DashboardStats {
   absent_employees_month: number;
   absence_deduction_month: number;
   pending_leaves: number;
+  pending_deductions?: number;
   payroll_month: string;
   payroll_total: number;
   attendance_trend: TrendPoint[];
@@ -510,4 +511,51 @@ export const EMPLOYEE_PAYROLL_STATUS_LABELS: Record<PayrollStatus, string> = {
 export const EMPLOYEE_STATUS_LABELS: Record<EmployeeStatus, string> = {
   active: "نشِط",
   inactive: "موقوف",
+};
+export type SalaryDeductionStatus = "pending" | "approved" | "rejected";
+
+export interface SalaryDeductionRequest {
+  id: string;
+  employee_id: string;
+  employee_name: string;
+  amount: number;
+  reason: string;
+  date: string;
+  cycle_start: string;
+  cycle_end: string;
+  status: SalaryDeductionStatus;
+  manager_note: string;
+  adjustment_id: string;
+  available_net?: number | null;
+  created_at: string;
+  reviewed_at?: string | null;
+}
+
+export interface SalaryDeductionSummary {
+  cycle_start: string;
+  cycle_end: string;
+  cycle_status: EmployeePayrollCycleStatus;
+  can_request: boolean;
+  blocked_reason: string;
+  base_salary: number;
+  allowances: number;
+  bonus_total: number;
+  late_deduction: number;
+  absence_deduction: number;
+  manual_deductions: number;
+  adjustment_deductions: number;
+  pending_requests_total: number;
+  current_net: number;
+  available_net: number;
+}
+
+export interface MySalaryDeductionsResponse {
+  summary: SalaryDeductionSummary;
+  requests: SalaryDeductionRequest[];
+}
+
+export const DEDUCTION_STATUS_LABELS: Record<SalaryDeductionStatus, string> = {
+  pending: "قيد المراجعة",
+  approved: "مقبول",
+  rejected: "مرفوض",
 };

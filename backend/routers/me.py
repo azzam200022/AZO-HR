@@ -26,6 +26,7 @@ from lib.adjustments import cycle_adjustment_query, to_model as adjustment_model
 from lib.messaging import GROUP_THREAD, mark_thread_read, send_message, to_model as message_model
 from lib.notify import notify_manager_event
 from lib.payroll_rules import settle_cycle
+from lib.salary_deductions import compute_salary_deduction_summary, to_deduction_model
 from lib.punch import (
     CHECK_IN_MAX_ACCURACY_M,
     punch_in,
@@ -61,7 +62,10 @@ from models.hr import (
     NotificationSummary,
     PresenceLocationBatch,
     PresenceLocationBatchResult,
+    MySalaryDeductionsResponse,
     PayrollItem,
+    SalaryDeductionRequest,
+    SelfSalaryDeductionCreate,
     PresenceStatus,
     SelfLeaveCreate,
     SelfPasswordChange,
@@ -412,6 +416,90 @@ async def my_leaves(principal: Principal = Depends(require_employee)):
     for d in docs:
         d["created_at"] = aware(d.get("created_at"))
     return [LeaveRequest(**d) for d in docs]
+
+
+@router.get("/salary-deductions", response_model=MySalaryDeductionsResponse)
+async def my_salary_deductions(principal: Principal = Depends(require_employee)):
+    employee = await _my_employee(principal)
+    summary = await compute_salary_deduction_summary(employee)
+    docs = (
+        await db.salary_deduction_requests.find({"employee_id": principal.employee_id})
+        .sort("created_at", -1)
+        .to_list(300)
+    )
+    return MySalaryDeductionsResponse(
+        summary=summary,
+        requests=[to_deduction_model(d) for d in docs],
+    )
+
+
+@router.post("/salary-deductions", response_model=SalaryDeductionRequest, status_code=201)
+async def request_salary_deduction(
+    payload: SelfSalaryDeductionCreate,
+    principal: Principal = Depends(require_employee),
+):
+    employee = await _my_employee(principal)
+    amount = round(float(payload.amount), 2)
+    if amount <= 0:
+        raise HTTPException(status_code=400, detail="المبلغ المطلوب يجب أن يكون أكبر من صفر")
+
+    summary = await compute_salary_deduction_summary(employee)
+    if summary.cycle_status in ("pending_receipt", "paid"):
+        raise HTTPException(
+            status_code=409,
+            detail="تم اعتماد أو صرف راتب هذه الدورة بالفعل — يمكنك التقديم مع بداية الدورة الجديدة",
+        )
+    if amount > summary.available_net + 1e-6:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"المبلغ المطلوب يتجاوز صافي الراتب المتاح في دورتك الحالية "
+                f"({summary.available_net:,.0f} د.ع)"
+            ),
+        )
+
+    reason_text = payload.reason.strip()
+    req_doc = SalaryDeductionRequest(
+        employee_id=principal.employee_id,
+        employee_name=employee.get("name", ""),
+        amount=amount,
+        reason=reason_text,
+        date=today_iso(),
+        cycle_start=summary.cycle_start,
+        cycle_end=summary.cycle_end,
+        available_net=round(max(0.0, summary.available_net - amount), 2),
+    )
+    await db.salary_deduction_requests.insert_one(req_doc.model_dump())
+
+    reason_note = f" السبب: {reason_text}" if reason_text else ""
+    await notify_manager_event(
+        kind="deduction_request",
+        employee=employee,
+        date=req_doc.date,
+        message=(
+            f"طلب {employee.get('name', '')} استقطاعاً من راتبه بمبلغ "
+            f"{amount:,.0f} د.ع في دورته الحالية ({summary.cycle_start} إلى {summary.cycle_end}).{reason_note}"
+        ),
+    )
+    return req_doc
+
+
+@router.delete("/salary-deductions/{request_id}", response_model=DeleteResult)
+async def cancel_my_salary_deduction(
+    request_id: str,
+    principal: Principal = Depends(require_employee),
+):
+    doc = await db.salary_deduction_requests.find_one(
+        {"id": request_id, "employee_id": principal.employee_id}
+    )
+    if not doc:
+        raise HTTPException(status_code=404, detail="طلب الاستقطاع غير موجود")
+    if doc.get("status") != "pending":
+        raise HTTPException(status_code=409, detail="لا يمكن إلغاء طلب تمت مراجعته بالفعل")
+    await db.salary_deduction_requests.delete_one(
+        {"id": request_id, "employee_id": principal.employee_id, "status": "pending"}
+    )
+    return DeleteResult(id=request_id, deleted=True)
 
 
 @router.get("/leave-balance", response_model=LeaveBalance)

@@ -49,6 +49,11 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="status_created"),
         IndexModel([("employee_id", ASCENDING), ("status", ASCENDING), ("start_date", ASCENDING), ("end_date", ASCENDING)], name="employee_status_dates"),
     ],
+    "salary_deduction_requests": [
+        IndexModel([("id", ASCENDING)], name="id", unique=True),
+        IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="status_created"),
+        IndexModel([("employee_id", ASCENDING), ("cycle_start", ASCENDING), ("status", ASCENDING)], name="employee_cycle_status"),
+    ],
     "payroll": [
         IndexModel([("id", ASCENDING)], name="id", unique=True),
         IndexModel([("month", ASCENDING), ("employee_id", ASCENDING)], name="month_employee"),

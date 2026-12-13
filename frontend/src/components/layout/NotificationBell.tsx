@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { AlarmClock, Bell, BellRing, CalendarDays, Check, CheckCheck, CircleDollarSign, Gift, MapPin, MapPinOff, MessageSquare, Package, Smartphone, X } from "lucide-react";
 import { apiGet, apiPost } from "@/lib/api";
@@ -27,6 +28,7 @@ type Props = { audience: "manager" | "employee" };
 /** Role-scoped feed for attendance, leave, payroll, adjustments, and messages. */
 export default function NotificationBell({ audience }: Props) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [permission, setPermission] = useState<PushPermission>(() => pushPermission());
   const [browserPushChecked, setBrowserPushChecked] = useState(isNativePushPlatform());
@@ -136,6 +138,8 @@ export default function NotificationBell({ audience }: Props) {
             payroll: "تسوية الراتب",
             leave_request: "طلب إجازة جديد",
             leave_status: "تحديث الإجازة",
+            deduction_request: "طلب استقطاع من الراتب",
+            deduction_status: "تحديث طلب الاستقطاع",
             shift_reminder: "تذكير بموعد الدوام",
             product_expiry: "تذكير بانتهاء صلاحية مادة",
             device_change: "طلب دخول من جهاز جديد",
@@ -242,6 +246,8 @@ export default function NotificationBell({ audience }: Props) {
       case "device_change":
         return Smartphone;
       case "deduction":
+      case "deduction_request":
+      case "deduction_status":
       case "payroll":
         return CircleDollarSign;
       default:
@@ -250,7 +256,7 @@ export default function NotificationBell({ audience }: Props) {
   };
 
   const toneFor = (kind: AppNotification["kind"]) =>
-    kind === "late" || kind === "leave_request" || kind === "shift_reminder" || kind === "product_expiry" || kind === "device_change"
+    kind === "late" || kind === "leave_request" || kind === "deduction_request" || kind === "shift_reminder" || kind === "product_expiry" || kind === "device_change"
       ? "bg-amber-100 text-amber-700"
       : kind === "left_site" || kind === "deduction" || kind === "account_deletion"
         ? "bg-rose-100 text-rose-700"
@@ -446,7 +452,22 @@ export default function NotificationBell({ audience }: Props) {
                 <button
                   key={note.id}
                   type="button"
-                  onClick={() => !note.read && readOne.mutate(note.id)}
+                  onClick={() => {
+                    if (!note.read) readOne.mutate(note.id);
+                    if (note.kind === "deduction_request") {
+                      setOpen(false);
+                      navigate("/leaves?tab=deductions");
+                    } else if (note.kind === "deduction_status") {
+                      setOpen(false);
+                      navigate("/me/leaves?tab=deductions");
+                    } else if (note.kind === "leave_request" && audience === "manager") {
+                      setOpen(false);
+                      navigate("/leaves");
+                    } else if (note.kind === "leave_status" && audience === "employee") {
+                      setOpen(false);
+                      navigate("/me/leaves");
+                    }
+                  }}
                   className={cn(
                     "flex w-full gap-3 border-b border-slate-100 px-4 py-4 text-start transition-colors hover:bg-slate-50 sm:px-6",
                     !note.read && "bg-amber-50/60",

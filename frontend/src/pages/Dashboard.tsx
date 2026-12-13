@@ -108,7 +108,8 @@ export default function Dashboard() {
         <KpiCard
           testid="kpi-pending-leaves"
           label="طلبات معلقة"
-          value={stats ? formatNumber(stats.pending_leaves) : "—"}
+          value={stats ? formatNumber(stats.pending_leaves + (stats.pending_deductions ?? 0)) : "—"}
+          hint={stats && (stats.pending_deductions ?? 0) > 0 ? `${formatNumber(stats.pending_leaves)} إجازة · ${formatNumber(stats.pending_deductions ?? 0)} استقطاع` : undefined}
           icon={<CalendarDays className="h-5 w-5" />}
         />
         <KpiCard
