@@ -48,12 +48,23 @@ async def build_report(
     """Report for one employee pay cycle, or the cycle selected by `month`."""
     today = today_iso()
     if cycle or cycle_start is not None:
-        resolved_start, cycle_end = resolve_cycle_bounds(
-            employee,
-            cycle=cycle,
-            cycle_start=cycle_start,
-            on=today,
-        )
+        try:
+            resolved_start, cycle_end = resolve_cycle_bounds(
+                employee,
+                cycle=cycle,
+                cycle_start=cycle_start,
+                on=today,
+            )
+        except ValueError:
+            if cycle_start is None:
+                raise
+            stored_cycle = await db.payroll.find_one(
+                {"employee_id": employee["id"], "cycle_start": cycle_start.strip()}
+            )
+            if not stored_cycle:
+                raise
+            resolved_start = stored_cycle["cycle_start"]
+            cycle_end = stored_cycle.get("cycle_end") or pay_cycle(employee, resolved_start)[1]
         cycle_start = resolved_start
         month = cycle_start[:7]
     else:

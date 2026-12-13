@@ -234,4 +234,62 @@ describe("payroll-pdf", () => {
     const base64 = uint8ArrayToBase64(bytes.subarray(0, 5));
     expect(atob(base64)).toBe("%PDF-");
   });
+
+  it("strictly excludes out-of-cycle adjustments, attendance records, and leaves", () => {
+    const outOfCycleAdj: Adjustment = {
+      id: "a-other-cycle",
+      employee_id: "emp-12345678",
+      employee_name: "أحمد علي حسن",
+      kind: "deduction",
+      amount: 50000,
+      reason: "خصم دورة أخرى",
+      date: "2026-03-15",
+      cycle_start: "2026-03-01",
+      cycle_end: "2026-03-31",
+      settled: true,
+      created_at: "2026-03-15T10:00:00Z",
+    };
+    const outOfCycleRecord = makeRecord({
+      id: "r-other-cycle",
+      date: "2026-03-28",
+      status: "present",
+      check_in: "09:00",
+      check_out: "17:00",
+    });
+
+    const doc = buildPayrollPdfDocument({
+      report: {
+        ...sampleReport,
+        attendance: {
+          ...sampleReport.attendance,
+          records: [...sampleReport.attendance.records, outOfCycleRecord],
+        },
+      },
+      cycle: {
+        cycle_start: "2026-04-01",
+        cycle_end: "2026-04-30",
+        status: "draft",
+        base_salary: 900000,
+        allowances: 100000,
+        deductions: 0,
+        bonus_total: 75000,
+        adjustment_deductions: 25000,
+        late_minutes: 45,
+        away_minutes: 20,
+        late_deduction: 4063,
+        absence_days: 2,
+        absence_deduction: 60000,
+        net: 985937,
+      },
+      adjustments: [...sampleAdjustments, outOfCycleAdj],
+      generatedAt: "2026-04-30",
+    });
+
+    expect(doc.adjustments).toHaveLength(2);
+    expect(doc.adjustments.some((a) => a.reason === "خصم دورة أخرى")).toBe(false);
+    expect(doc.dailyRecords).toHaveLength(2);
+    expect(doc.dailyRecords.every((r) => r.dateText.endsWith("/4/2026"))).toBe(true);
+    expect(doc.leavesInCycle).toHaveLength(1);
+    expect(doc.financialRows[4]?.note).toBe("1 بند خصم في الدورة");
+  });
 });
