@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Clock, Copy, FileDown, FileText, KeyRound, MapPin, Pencil, Plus, ScanFace, Search, Trash2, UserRoundCheck, UserRoundX } from "lucide-react";
+import { Clock, Copy, FileText, KeyRound, MapPin, Pencil, Plus, ScanFace, Search, Trash2, UserRoundCheck, UserRoundX } from "lucide-react";
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut, getApiOrigin } from "@/lib/api";
 import { preloadFaceRecognition, startFrontCameraStream } from "@/lib/face-recognition";
 import { preparePhotoData } from "@/lib/photo-upload";
@@ -46,7 +46,6 @@ import {
   PageHeader,
   StatusBadge,
 } from "@/components/shared";
-import EmployeePdfCycleDialog from "@/components/EmployeePdfCycleDialog";
 import EmployeeReportPanel from "@/components/EmployeeReportPanel";
 import FaceCameraDialog from "@/components/FaceCameraDialog";
 
@@ -132,7 +131,6 @@ export default function Employees() {
   const [selectedAttendanceCycle, setSelectedAttendanceCycle] =
     useState<CycleMode>("current");
   const [selectedAttendancePreviousStart, setSelectedAttendancePreviousStart] = useState("");
-  const [pdfPickerFor, setPdfPickerFor] = useState<Employee | null>(null);
 
   const employeeCyclesQuery = useQuery({
     queryKey: ["employee-cycles", reportFor?.id],
@@ -565,15 +563,6 @@ export default function Employees() {
                         title="الملف الشخصي وتقرير الدورات"
                       >
                         <FileText className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        onClick={() => setPdfPickerFor(emp)}
-                        data-testid={`employee-pdf-btn-${emp.id}`}
-                        title="طباعة كشف PDF لدورة محددة"
-                      >
-                        <FileDown className="h-4 w-4" />
                       </Button>
                       <Button
                         size="icon-sm"
@@ -1130,16 +1119,7 @@ export default function Employees() {
                 </Button>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 border-t border-slate-100 pt-3">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setPdfPickerFor(reportFor)}
-                  data-testid={`download-employee-pdf-${reportFor.id}`}
-                >
-                  <FileDown className="h-4 w-4" />
-                  كشف PDF
-                </Button>
+              <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3">
                 <Button
                   type="button"
                   variant="outline"
@@ -1285,14 +1265,6 @@ export default function Employees() {
             face_descriptor: descriptor,
             clear_face_descriptor: false,
           }));
-        }}
-      />
-
-      <EmployeePdfCycleDialog
-        employee={pdfPickerFor}
-        open={pdfPickerFor !== null}
-        onOpenChange={(open) => {
-          if (!open) setPdfPickerFor(null);
         }}
       />
 
