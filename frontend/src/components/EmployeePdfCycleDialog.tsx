@@ -15,6 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import { LoadingBlock, StatusBadge } from "@/components/shared";
 
 const CYCLE_STATUS_TEXT: Record<EmployeePayrollCycle["status"], string> = {
@@ -34,53 +35,69 @@ const CYCLE_STATUS_TONE: Record<
   unpaid: "slate",
 };
 
+export interface PdfTargetEmployee {
+  id: string;
+  name: string;
+}
+
 export interface EmployeePdfCycleDialogProps {
-  employee: Employee | null;
+  employee?: PdfTargetEmployee | null;
+  employees?: Employee[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
 export default function EmployeePdfCycleDialog({
-  employee,
+  employee = null,
+  employees,
   open,
   onOpenChange,
 }: EmployeePdfCycleDialogProps) {
+  const [pickedEmployeeId, setPickedEmployeeId] = useState("");
   const [selection, setSelection] = useState<{ employeeId: string; cycleStart: string }>({
     employeeId: "",
     cycleStart: "",
   });
   const [downloading, setDownloading] = useState(false);
 
+  const allowEmployeePick = !employee && Boolean(employees && employees.length > 0);
+  const activeEmployee: PdfTargetEmployee | null =
+    employee ??
+    employees?.find((emp) => emp.id === pickedEmployeeId) ??
+    employees?.[0] ??
+    null;
+
   const cyclesQuery = useQuery({
-    queryKey: ["employee-pdf-cycles", employee?.id],
+    queryKey: ["employee-pdf-cycles", activeEmployee?.id],
     queryFn: () =>
       apiGet<EmployeePayrollCycle[]>(
-        `/payroll/cycles/${encodeURIComponent(employee!.id)}?limit=36`,
+        `/payroll/cycles/${encodeURIComponent(activeEmployee!.id)}?limit=36`,
       ),
-    enabled: open && Boolean(employee?.id),
+    enabled: open && Boolean(activeEmployee?.id),
   });
 
   const cycles = cyclesQuery.data ?? [];
   const selectedCycleStart =
-    employee && selection.employeeId === employee.id ? selection.cycleStart : "";
+    activeEmployee && selection.employeeId === activeEmployee.id ? selection.cycleStart : "";
   const selectedCycle =
     cycles.find((cycle) => cycle.cycle_start === selectedCycleStart) ?? null;
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (downloading) return;
     if (!nextOpen) {
+      setPickedEmployeeId("");
       setSelection({ employeeId: "", cycleStart: "" });
     }
     onOpenChange(nextOpen);
   };
 
   const handleConfirmDownload = async () => {
-    if (!employee || !selectedCycle || downloading) return;
+    if (!activeEmployee || !selectedCycle || downloading) return;
     setDownloading(true);
     try {
       const { downloadEmployeePayrollPdf } = await import("@/lib/payroll-pdf");
       const res = await downloadEmployeePayrollPdf({
-        employeeId: employee.id,
+        employeeId: activeEmployee.id,
         cycleStart: selectedCycle.cycle_start,
         cycleEnd: selectedCycle.cycle_end,
         cycleOverride: selectedCycle,
@@ -91,6 +108,7 @@ export default function EmployeePdfCycleDialog({
         toast.success("تم تجهيز كشف الراتب والحضور PDF للمشاركة أو الحفظ");
       }
       if (res.outcome !== "cancelled") {
+        setPickedEmployeeId("");
         setSelection({ employeeId: "", cycleStart: "" });
         onOpenChange(false);
       }
@@ -111,16 +129,48 @@ export default function EmployeePdfCycleDialog({
           <DialogTitle className="flex items-center gap-2">
             <CalendarRange className="h-5 w-5 text-teal-700" />
             <span>
-              {employee ? `تحديد دورة الطباعة: ${employee.name}` : "تحديد دورة الطباعة"}
+              {employee
+                ? `تحديد دورة الطباعة: ${employee.name}`
+                : "طباعة كشف PDF لدورة محددة"}
             </span>
           </DialogTitle>
           <DialogDescription>
-            اختر الدورة المالية المطلوبة قبل طباعة كشف PDF لتضمين بيانات هذه الدورة فقط.
+            {allowEmployeePick
+              ? "اختر الموظف ثم حدّد الدورة المالية المطلوبة لطباعة كشف PDF الخاص بها فقط."
+              : "اختر الدورة المالية المطلوبة قبل طباعة كشف PDF لتضمين بيانات هذه الدورة فقط."}
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3">
-          {cyclesQuery.isLoading ? (
+          {allowEmployeePick && employees && (
+            <div className="space-y-1.5">
+              <Label htmlFor="pdf-employee-select">الموظف</Label>
+              <select
+                id="pdf-employee-select"
+                value={activeEmployee?.id ?? ""}
+                disabled={downloading}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setPickedEmployeeId(nextId);
+                  setSelection({ employeeId: nextId, cycleStart: "" });
+                }}
+                className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+                data-testid="pdf-employee-select"
+              >
+                {employees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {!activeEmployee ? (
+            <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
+              لا يوجد موظفون متاحون لطباعة الكشف.
+            </p>
+          ) : cyclesQuery.isLoading ? (
             <LoadingBlock className="h-44" />
           ) : cyclesQuery.isError ? (
             <div
@@ -149,7 +199,7 @@ export default function EmployeePdfCycleDialog({
           ) : (
             <>
               <div
-                className="max-h-[46dvh] space-y-2 overflow-y-auto pe-1"
+                className="max-h-[44dvh] space-y-2 overflow-y-auto pe-1"
                 role="radiogroup"
                 aria-label="اختيار دورة طباعة كشف الموظف"
                 data-testid="pdf-cycles-list"
@@ -165,7 +215,7 @@ export default function EmployeePdfCycleDialog({
                       disabled={downloading}
                       onClick={() =>
                         setSelection({
-                          employeeId: employee!.id,
+                          employeeId: activeEmployee.id,
                           cycleStart: cycle.cycle_start,
                         })
                       }

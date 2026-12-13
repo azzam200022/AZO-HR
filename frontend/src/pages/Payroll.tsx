@@ -24,6 +24,7 @@ import {
 } from "@/lib/payroll-due";
 import type { DownloadEmployeePayrollPdfParams } from "@/lib/payroll-pdf";
 import EmployeeAvatar from "@/components/EmployeeAvatar";
+import EmployeePdfCycleDialog, { type PdfTargetEmployee } from "@/components/EmployeePdfCycleDialog";
 import {
   currentMonthStr,
   errorText,
@@ -104,6 +105,8 @@ export default function Payroll() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [pdfTargetKey, setPdfTargetKey] = useState<string | null>(null);
+  const [pdfPickerOpen, setPdfPickerOpen] = useState(false);
+  const [pdfPickerEmployee, setPdfPickerEmployee] = useState<PdfTargetEmployee | null>(null);
 
   const itemsQuery = useQuery({
     queryKey: ["payroll", month],
@@ -306,6 +309,11 @@ export default function Payroll() {
     setHistoryDialogOpen(true);
   };
 
+  const openPdfPicker = (employee?: PdfTargetEmployee | null) => {
+    setPdfPickerEmployee(employee ?? null);
+    setPdfPickerOpen(true);
+  };
+
   const selectablePayEmployees =
     payEmployeeId && !activeEmployees.some((e) => e.id === payEmployeeId)
       ? employees
@@ -315,6 +323,11 @@ export default function Payroll() {
     historyEmployeeId && !activeEmployees.some((e) => e.id === historyEmployeeId)
       ? employees
       : activeEmployees;
+
+  const selectablePdfEmployees = [
+    ...activeEmployees,
+    ...employees.filter((e) => e.status !== "active"),
+  ];
 
   const handleDownloadPdf = async (
     key: string,
@@ -372,6 +385,15 @@ export default function Payroll() {
             >
               <History className="h-4 w-4" />
               تاريخ دفع الدورات
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => openPdfPicker(null)}
+              disabled={employees.length === 0}
+              data-testid="payroll-pdf-header-btn"
+            >
+              <FileDown className="h-4 w-4" />
+              كشف PDF
             </Button>
             <Button
               onClick={() => generateMutation.mutate()}
@@ -613,23 +635,16 @@ export default function Payroll() {
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={!item.cycle_start || pdfTargetKey !== null}
                       onClick={() =>
-                        void handleDownloadPdf(`mobile-${item.id}`, {
-                          employeeId: item.employee_id,
-                          cycleStart: item.cycle_start,
-                          cycleEnd: item.cycle_end,
-                          cycleOverride: item,
+                        openPdfPicker({
+                          id: item.employee_id,
+                          name: employeeName(item.employee_id),
                         })
                       }
                       data-testid={`payroll-mobile-pdf-btn-${item.id}`}
-                      title="تحميل كشف الراتب والحضور PDF"
+                      title="اختيار دورة وطباعة كشف PDF"
                     >
-                      {pdfTargetKey === `mobile-${item.id}` ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <FileDown className="h-4 w-4" />
-                      )}
+                      <FileDown className="h-4 w-4" />
                       PDF
                     </Button>
                     <Button
@@ -778,23 +793,16 @@ export default function Payroll() {
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={!item.cycle_start || pdfTargetKey !== null}
                             onClick={() =>
-                              void handleDownloadPdf(`row-${item.id}`, {
-                                employeeId: item.employee_id,
-                                cycleStart: item.cycle_start,
-                                cycleEnd: item.cycle_end,
-                                cycleOverride: item,
+                              openPdfPicker({
+                                id: item.employee_id,
+                                name: employeeName(item.employee_id),
                               })
                             }
                             data-testid={`payroll-pdf-btn-${item.id}`}
-                            title="تحميل كشف الراتب والحضور PDF"
+                            title="اختيار دورة وطباعة كشف PDF"
                           >
-                            {pdfTargetKey === `row-${item.id}` ? (
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : (
-                              <FileDown className="h-4 w-4" />
-                            )}
+                            <FileDown className="h-4 w-4" />
                             PDF
                           </Button>
                           <Button
@@ -1492,22 +1500,15 @@ export default function Payroll() {
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={!activeDetailsItem.cycle_start || pdfTargetKey !== null}
                   onClick={() =>
-                    void handleDownloadPdf(`details-${activeDetailsItem.id}`, {
-                      employeeId: activeDetailsItem.employee_id,
-                      cycleStart: activeDetailsItem.cycle_start,
-                      cycleEnd: activeDetailsItem.cycle_end,
-                      cycleOverride: activeDetailsItem,
+                    openPdfPicker({
+                      id: activeDetailsItem.employee_id,
+                      name: employeeName(activeDetailsItem.employee_id),
                     })
                   }
                   data-testid="payroll-details-pdf-btn"
                 >
-                  {pdfTargetKey === `details-${activeDetailsItem.id}` ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <FileDown className="h-4 w-4" />
-                  )}
+                  <FileDown className="h-4 w-4" />
                   تحميل PDF
                 </Button>
                 <Button
@@ -1577,6 +1578,16 @@ export default function Payroll() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <EmployeePdfCycleDialog
+        employee={pdfPickerEmployee}
+        employees={selectablePdfEmployees}
+        open={pdfPickerOpen}
+        onOpenChange={(open) => {
+          setPdfPickerOpen(open);
+          if (!open) setPdfPickerEmployee(null);
+        }}
+      />
     </FadeIn>
   );
 }
