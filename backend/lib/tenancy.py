@@ -29,6 +29,7 @@ TENANT_COLLECTIONS = (
     "messages",
     "adjustments",
     "account_deletion_requests",
+    "salary_deduction_requests",
 )
 
 _tenant_id: ContextVar[str | None] = ContextVar("hr_tenant_id", default=None)

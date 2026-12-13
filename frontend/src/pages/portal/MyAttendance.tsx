@@ -31,6 +31,7 @@ import { resolveActiveCycleSelection, type CycleMode } from "@/lib/employee-cycl
 import {
   ATTENDANCE_STATUS_LABELS,
   EMPLOYEE_PAYROLL_STATUS_LABELS,
+  type Adjustment,
   type AttendanceRecord,
   type EmployeeCycleSummary,
   type EmployeeReport,
@@ -125,6 +126,18 @@ export default function MyAttendance() {
     : undefined;
   const todayRecord = records.find((record) => record.date === today) ?? openOvernightRecord;
   const payslip = (payrollQuery.data ?? [])[0];
+  const payslipAdjustmentsQuery = useQuery({
+    queryKey: ["me", "adjustments", payslip?.cycle_start ?? ""],
+    enabled: Boolean(payslip?.cycle_start),
+    queryFn: () =>
+      apiGet<Adjustment[]>(
+        `/me/adjustments?cycle_start=${encodeURIComponent(payslip!.cycle_start)}`,
+      ),
+  });
+  const payslipAdjustments = payslipAdjustmentsQuery.data ?? [];
+  const payslipTotalDeductions = payslip
+    ? payslip.deductions + payslip.adjustment_deductions
+    : 0;
   const pendingReceiptPayslips = (allPayrollQuery.data ?? []).filter(
     (item) => item.status === "pending_receipt",
   );
@@ -729,9 +742,16 @@ export default function MyAttendance() {
               <p className="text-[11px] text-slate-500">البدلات</p>
               <p className="mt-1 text-xs font-bold tabular-nums text-slate-900">{formatIQD(payslip.allowances)}</p>
             </div>
-            <div className="rounded-xl bg-slate-50 p-3 text-center">
+            <div className="rounded-xl bg-slate-50 p-3 text-center" data-testid="payslip-deductions">
               <p className="text-[11px] text-slate-500">الاستقطاعات</p>
-              <p className="mt-1 text-xs font-bold tabular-nums text-red-700">{formatIQD(payslip.deductions)}</p>
+              <p className="mt-1 text-xs font-bold tabular-nums text-red-700">
+                {formatIQD(payslipTotalDeductions)}
+              </p>
+              {payslip.adjustment_deductions > 0 && (
+                <p className="mt-0.5 text-[10px] tabular-nums text-red-600/80">
+                  منها {formatIQD(payslip.adjustment_deductions)} طلبات/خصومات
+                </p>
+              )}
             </div>
             <div className="rounded-xl bg-rose-50 p-3 text-center" data-testid="payslip-late-deduction">              <p className="text-[11px] text-rose-700">خصم التأخير</p>
               <p className="mt-1 text-xs font-bold tabular-nums text-rose-800">
@@ -767,6 +787,37 @@ export default function MyAttendance() {
                 testid="payslip-status-badge"
               />
             </div>
+            {payslipAdjustments.length > 0 && (
+              <div
+                className="col-span-full rounded-xl border border-slate-200 bg-slate-50/70 p-3"
+                data-testid="payslip-adjustments-list"
+              >
+                <p className="mb-2 text-[11px] font-semibold text-slate-600">
+                  تفاصيل الاستقطاعات والحوافز في الدورة
+                </p>
+                <div className="space-y-1.5">
+                  {payslipAdjustments.map((adj) => (
+                    <div
+                      key={adj.id}
+                      className="flex items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="min-w-0 truncate text-slate-700">{adj.reason}</span>
+                      <span
+                        className={
+                          adj.kind === "deduction"
+                            ? "shrink-0 font-bold tabular-nums text-red-700"
+                            : "shrink-0 font-bold tabular-nums text-emerald-700"
+                        }
+                      >
+                        {adj.kind === "deduction" ? "−" : "+"}
+                        {formatIQD(adj.amount)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {payslip.status === "pending_receipt" && (
               <div
                 className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-xl bg-indigo-50 px-3 py-2.5 text-xs text-indigo-900"

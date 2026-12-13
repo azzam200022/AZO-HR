@@ -116,6 +116,7 @@ async def get_status_checks():
 from routers.employees import router as employees_router
 from routers.attendance import router as attendance_router
 from routers.leaves import router as leaves_router
+from routers.salary_deductions import router as salary_deductions_router
 from routers.payroll import router as payroll_router
 from routers.dashboard import router as dashboard_router
 from routers.locations import router as locations_router
@@ -133,6 +134,7 @@ api_router.include_router(me_router)
 api_router.include_router(employees_router)
 api_router.include_router(attendance_router)
 api_router.include_router(leaves_router)
+api_router.include_router(salary_deductions_router)
 api_router.include_router(payroll_router)
 api_router.include_router(locations_router)
 api_router.include_router(dashboard_router)

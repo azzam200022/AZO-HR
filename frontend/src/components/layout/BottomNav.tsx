@@ -27,7 +27,7 @@ export default function BottomNav() {
             {({ isActive }) => (
               <>
                 <CalendarDays className={cn("h-5 w-5 transition-transform", isActive && "scale-110")} />
-                الإجازات
+                طلباتي
               </>
             )}
           </NavLink>

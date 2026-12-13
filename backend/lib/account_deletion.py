@@ -150,6 +150,7 @@ async def delete_employee_data(employee: dict, *, database=None) -> None:
         "attendance",
         "attendance_archive",
         "leaves",
+        "salary_deduction_requests",
         "payroll",
         "adjustments",
         "employee_products",

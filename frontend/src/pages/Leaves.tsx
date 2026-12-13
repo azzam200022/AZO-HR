@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
   CalendarCheck2,
@@ -24,6 +25,7 @@ import {
   type EmployeeReport,
   type LeaveRequest,
   type LeaveStatus,
+  type SalaryDeductionRequest,
   type TodayResponse,
 } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -61,6 +63,7 @@ import {
   StatusBadge,
 } from "@/components/shared";
 import EmployeeAvatar from "@/components/EmployeeAvatar";
+import SalaryDeductionAdminTab from "@/components/SalaryDeductionAdminTab";
 import { cn } from "@/lib/utils";
 
 const TABS: { value: string; label: string }[] = [
@@ -107,6 +110,13 @@ const consumedDaysInLeave = (leave: LeaveRequest, today: string) =>
 
 export default function Leaves() {
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const section: "leaves" | "deductions" =
+    searchParams.get("tab") === "deductions" ? "deductions" : "leaves";
+  const handleSectionChange = (value: string) => {
+    const next = value === "deductions" ? "deductions" : "leaves";
+    setSearchParams(next === "deductions" ? { tab: "deductions" } : {}, { replace: true });
+  };
   const [tab, setTab] = useState("pending");
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
@@ -115,6 +125,10 @@ export default function Leaves() {
   const leavesQuery = useQuery({
     queryKey: ["leaves"],
     queryFn: () => apiGet<LeaveRequest[]>("/leaves"),
+  });
+  const pendingDeductionsQuery = useQuery({
+    queryKey: ["salary-deductions"],
+    queryFn: () => apiGet<SalaryDeductionRequest[]>("/salary-deductions"),
   });
   const employeesQuery = useQuery({
     queryKey: ["employees"],
@@ -167,6 +181,7 @@ export default function Leaves() {
   });
 
   const pendingCount = leaves.filter((l) => l.status === "pending").length;
+  const pendingDeductionCount = (pendingDeductionsQuery.data ?? []).filter((d) => d.status === "pending").length;
   const approvedAll = leaves.filter((l) => l.status === "approved");
   const approvedDaysTotal = approvedAll.reduce((sum, l) => sum + dayCount(l), 0);
   const filteredDaysTotal = filtered.reduce((sum, l) => sum + dayCount(l), 0);
@@ -195,11 +210,27 @@ export default function Leaves() {
   return (
     <FadeIn>
       <PageHeader
-        title="إدارة الإجازات"
-        description="مراجعة طلبات الإجازة والموافقة عليها أو رفضها، مع عرض سجل الإجازات المستهلكة لكل موظف."
+        title="إدارة الطلبات"
+        description="مراجعة طلبات الإجازة وطلبات الاستقطاع من الراتب والموافقة عليها أو رفضها."
         testid="leaves-title"
       />
 
+      <Tabs value={section} onValueChange={handleSectionChange} className="mb-5">
+        <TabsList className="flex-wrap" data-testid="requests-section-tabs">
+          <TabsTrigger value="leaves" data-testid="requests-tab-leaves">
+            طلبات الإجازة{pendingCount > 0 ? ` (${formatNumber(pendingCount)})` : ""}
+          </TabsTrigger>
+          <TabsTrigger value="deductions" data-testid="requests-tab-deductions">
+            طلبات الاستقطاع من الراتب
+            {pendingDeductionCount > 0 ? ` (${formatNumber(pendingDeductionCount)})` : ""}
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
+
+      {section === "deductions" ? (
+        <SalaryDeductionAdminTab employees={employees} />
+      ) : (
+        <>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="relative min-w-56 flex-1">
           <Search className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -503,6 +534,9 @@ export default function Leaves() {
               </TableBody>
             </Table>
           </div>
+        </>
+      )}
+
         </>
       )}
 
