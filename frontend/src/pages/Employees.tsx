@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Clock, Copy, FileDown, FileText, KeyRound, Loader2, MapPin, Pencil, Plus, ScanFace, Search, Trash2, UserRoundCheck, UserRoundX } from "lucide-react";
+import { Clock, Copy, FileDown, FileText, KeyRound, MapPin, Pencil, Plus, ScanFace, Search, Trash2, UserRoundCheck, UserRoundX } from "lucide-react";
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut, getApiOrigin } from "@/lib/api";
 import { preloadFaceRecognition, startFrontCameraStream } from "@/lib/face-recognition";
 import { preparePhotoData } from "@/lib/photo-upload";
@@ -46,6 +46,7 @@ import {
   PageHeader,
   StatusBadge,
 } from "@/components/shared";
+import EmployeePdfCycleDialog from "@/components/EmployeePdfCycleDialog";
 import EmployeeReportPanel from "@/components/EmployeeReportPanel";
 import FaceCameraDialog from "@/components/FaceCameraDialog";
 
@@ -131,7 +132,7 @@ export default function Employees() {
   const [selectedAttendanceCycle, setSelectedAttendanceCycle] =
     useState<CycleMode>("current");
   const [selectedAttendancePreviousStart, setSelectedAttendancePreviousStart] = useState("");
-  const [pdfDownloading, setPdfDownloading] = useState(false);
+  const [pdfPickerFor, setPdfPickerFor] = useState<Employee | null>(null);
 
   const employeeCyclesQuery = useQuery({
     queryKey: ["employee-cycles", reportFor?.id],
@@ -173,10 +174,6 @@ export default function Employees() {
       attendanceSelection.activeMode === "previous" &&
       Boolean(attendanceSelection.selectedPreviousCycle?.cycle_start),
   });
-  const activeAttendanceReport =
-    attendanceSelection.activeMode === "previous"
-      ? previousReportQuery.data?.attendance
-      : currentReportQuery.data?.attendance;
   const activeAdjustmentsCycle = adjustmentsSelection.activeCycle;
   const adjustmentsPath =
     reportFor && activeAdjustmentsCycle?.cycle_start && activeAdjustmentsCycle.cycle_end
@@ -267,27 +264,6 @@ export default function Employees() {
     }
   };
 
-  const downloadReportPdf = async () => {
-    if (!reportFor || !activeAttendanceReport?.cycle_start || pdfDownloading) return;
-    setPdfDownloading(true);
-    try {
-      const { downloadEmployeePayrollPdf } = await import("@/lib/payroll-pdf");
-      const res = await downloadEmployeePayrollPdf({
-        employeeId: reportFor.id,
-        cycleStart: activeAttendanceReport.cycle_start,
-        cycleEnd: activeAttendanceReport.cycle_end,
-      });
-      if (res.outcome === "downloaded") {
-        toast.success(`تم تحميل كشف الراتب والحضور PDF (${res.filename})`);
-      } else if (res.outcome === "shared") {
-        toast.success("تم تجهيز كشف الراتب والحضور PDF للمشاركة أو الحفظ");
-      }
-    } catch (error) {
-      toast.error(errorText(error));
-    } finally {
-      setPdfDownloading(false);
-    }
-  };
 
   const filtered = useMemo(
     () =>
@@ -589,6 +565,15 @@ export default function Employees() {
                         title="الملف الشخصي وتقرير الدورات"
                       >
                         <FileText className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        onClick={() => setPdfPickerFor(emp)}
+                        data-testid={`employee-pdf-btn-${emp.id}`}
+                        title="طباعة كشف PDF لدورة محددة"
+                      >
+                        <FileDown className="h-4 w-4" />
                       </Button>
                       <Button
                         size="icon-sm"
@@ -1149,15 +1134,10 @@ export default function Employees() {
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={!activeAttendanceReport?.cycle_start || pdfDownloading}
-                  onClick={() => void downloadReportPdf()}
+                  onClick={() => setPdfPickerFor(reportFor)}
                   data-testid={`download-employee-pdf-${reportFor.id}`}
                 >
-                  {pdfDownloading ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <FileDown className="h-4 w-4" />
-                  )}
+                  <FileDown className="h-4 w-4" />
                   كشف PDF
                 </Button>
                 <Button
@@ -1305,6 +1285,14 @@ export default function Employees() {
             face_descriptor: descriptor,
             clear_face_descriptor: false,
           }));
+        }}
+      />
+
+      <EmployeePdfCycleDialog
+        employee={pdfPickerFor}
+        open={pdfPickerFor !== null}
+        onOpenChange={(open) => {
+          if (!open) setPdfPickerFor(null);
         }}
       />
 

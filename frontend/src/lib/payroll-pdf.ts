@@ -839,7 +839,7 @@ export async function fetchPayrollPdfDocument({
   );
   const cyclesPromise = cycleOverride
     ? Promise.resolve<EmployeePayrollCycle[] | null>(null)
-    : apiGet<EmployeePayrollCycle[]>(`/payroll/cycles/${encodeURIComponent(employeeId)}`);
+    : apiGet<EmployeePayrollCycle[]>(`/payroll/cycles/${encodeURIComponent(employeeId)}?limit=36`);
 
   const [report, cycles] = await Promise.all([reportPromise, cyclesPromise]);
   const resolvedStart = cycleOverride?.cycle_start || report.attendance.cycle_start || cycleStart;

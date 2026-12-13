@@ -165,6 +165,15 @@ export function buildPayrollPdfDocument({
   const { employee, attendance, location_name, leaves } = report;
   const generatedIso = generatedAt ?? new Date().toISOString().slice(0, 10);
 
+  const cycleAdjustments = adjustments.filter((adj) =>
+    adj.cycle_start
+      ? adj.cycle_start === cycle.cycle_start
+      : adj.date >= cycle.cycle_start && adj.date <= cycle.cycle_end,
+  );
+  const cycleRecords = attendance.records.filter(
+    (rec) => rec.date >= cycle.cycle_start && rec.date <= cycle.cycle_end,
+  );
+
   const grossEarnings = cycle.base_salary + cycle.allowances + cycle.bonus_total;
   const totalDeductions =
     cycle.deductions +
@@ -198,7 +207,7 @@ export function buildPayrollPdfDocument({
     },
     {
       label: "إجمالي الحوافز",
-      note: `${formatNumber(adjustments.filter((a) => a.kind === "bonus").length)} بند حافز في الدورة`,
+      note: `${formatNumber(cycleAdjustments.filter((a) => a.kind === "bonus").length)} بند حافز في الدورة`,
       amountText: cycle.bonus_total > 0 ? `+${formatIQD(cycle.bonus_total)}` : formatIQD(0),
       tone: cycle.bonus_total > 0 ? "positive" : "neutral",
     },
@@ -210,7 +219,7 @@ export function buildPayrollPdfDocument({
     },
     {
       label: "الخصومات الإدارية",
-      note: `${formatNumber(adjustments.filter((a) => a.kind === "deduction").length)} بند خصم في الدورة`,
+      note: `${formatNumber(cycleAdjustments.filter((a) => a.kind === "deduction").length)} بند خصم في الدورة`,
       amountText:
         cycle.adjustment_deductions > 0 ? `−${formatIQD(cycle.adjustment_deductions)}` : formatIQD(0),
       tone: cycle.adjustment_deductions > 0 ? "negative" : "neutral",
@@ -232,7 +241,7 @@ export function buildPayrollPdfDocument({
     },
   ];
 
-  const sortedAdjustments: PayrollPdfAdjustmentRow[] = [...adjustments]
+  const sortedAdjustments: PayrollPdfAdjustmentRow[] = [...cycleAdjustments]
     .sort((a, b) => a.date.localeCompare(b.date))
     .map((adj) => ({
       dateText: fmtDate(adj.date),
@@ -257,7 +266,7 @@ export function buildPayrollPdfDocument({
     },
   ];
 
-  const dailyRecords: PayrollPdfAttendanceRow[] = [...attendance.records]
+  const dailyRecords: PayrollPdfAttendanceRow[] = [...cycleRecords]
     .sort((a, b) => a.date.localeCompare(b.date))
     .map((rec) => {
       const isPresent = rec.status === "present";

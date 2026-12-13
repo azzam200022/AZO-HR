@@ -124,3 +124,91 @@ async def test_cycles_endpoints_return_current_plus_last_six_previous_cycles(mon
         "2026-06-15",
         "2026-05-15",
     ]
+
+@pytest.mark.asyncio
+async def test_build_report_scopes_to_selected_cycle_and_supports_stored_payroll_cycle(monkeypatch):
+    from lib import payroll_rules as pr_lib
+    from lib import reports as reports_lib
+
+    employee = {
+        "id": "emp-stored",
+        "name": "سالم",
+        "job_title": "محاسب",
+        "hire_date": "2026-01-01",
+        "payroll_cycle_start": "2026-06-01",
+        "shift_start": "09:00",
+        "shift_end": "17:00",
+        "grace_minutes": 10,
+        "work_days": [0, 1, 2, 3, 4, 5, 6],
+        "base_salary": 900000,
+        "allowances": 0,
+        "monthly_leave_quota": 2,
+        "status": "active",
+    }
+
+    class _FakeCursor:
+        def __init__(self, docs):
+            self._docs = docs
+
+        def sort(self, *_args, **_kwargs):
+            return self
+
+        async def to_list(self, _limit):
+            return list(self._docs)
+
+    class _Col:
+        def __init__(self, docs):
+            self._docs = docs
+
+        async def find_one(self, query):
+            for doc in self._docs:
+                if all(doc.get(k) == v for k, v in query.items()):
+                    return dict(doc)
+            return None
+
+        def find(self, query):
+            matched = []
+            for doc in self._docs:
+                ok = True
+                for k, v in query.items():
+                    if k == "date" and isinstance(v, dict):
+                        val = doc.get("date", "")
+                        if "$gte" in v and val < v["$gte"]:
+                            ok = False
+                        if "$lte" in v and val > v["$lte"]:
+                            ok = False
+                    elif isinstance(v, dict) and "$in" in v:
+                        if doc.get(k) not in v["$in"]:
+                            ok = False
+                    elif doc.get(k) != v:
+                        ok = False
+                if ok:
+                    matched.append(dict(doc))
+            return _FakeCursor(matched)
+
+    attendance_docs = [
+        {"employee_id": "emp-stored", "date": "2025-12-05", "status": "present", "check_in": "09:00", "check_out": "17:00", "away_minutes": 0},
+        {"employee_id": "emp-stored", "date": "2026-06-05", "status": "present", "check_in": "09:00", "check_out": "17:00", "away_minutes": 0},
+    ]
+
+    class _FakeDb:
+        payroll = _Col([{"employee_id": "emp-stored", "cycle_start": "2025-12-01", "cycle_end": "2025-12-31"}])
+        attendance = _Col(attendance_docs)
+        attendance_archive = _Col([])
+        leaves = _Col([])
+        locations = _Col([])
+
+    fake_db = _FakeDb()
+    monkeypatch.setattr(reports_lib, "db", fake_db)
+    monkeypatch.setattr(reports_lib, "today_iso", lambda: "2026-06-15")
+    monkeypatch.setattr(reports_lib, "now_time", lambda: "12:00")
+
+    import lib.db as lib_db
+    monkeypatch.setattr(lib_db, "db", fake_db)
+    monkeypatch.setattr(pr_lib, "today_iso", lambda: "2026-06-15")
+
+    report = await reports_lib.build_report(employee, cycle_start="2025-12-01")
+    assert report.attendance.cycle_start == "2025-12-01"
+    assert report.attendance.cycle_end == "2025-12-31"
+    assert all(r.date.startswith("2025-12-") for r in report.attendance.records)
+    assert report.attendance.days_present == 1
