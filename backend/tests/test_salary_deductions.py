@@ -114,6 +114,7 @@ async def test_employee_deduction_request_flow_and_limits(monkeypatch):
     async def clean_figures(employee, on=None):
         from lib.cycle import pay_cycle
         start, end = pay_cycle(employee, on or "2026-06-10")
+        bonus, adj_ded = await adj_lib.adjustment_totals(employee, start, end)
         return {
             "cycle_start": start,
             "cycle_end": end,
@@ -122,8 +123,8 @@ async def test_employee_deduction_request_flow_and_limits(monkeypatch):
             "late_deduction": 0.0,
             "absence_days": 0,
             "absence_deduction": 0.0,
-            "bonus_total": 0.0,
-            "adjustment_deductions": 0.0,
+            "bonus_total": bonus,
+            "adjustment_deductions": adj_ded,
         }
 
     monkeypatch.setattr(salary_deductions, "cycle_figures", clean_figures)
@@ -184,7 +185,6 @@ async def test_employee_deduction_request_flow_and_limits(monkeypatch):
         }
     )
 
-    monkeypatch.setattr(salary_deductions, "cycle_figures", payroll_rules.cycle_figures)
 
     listed = await admin_router.list_salary_deductions(status="pending")
     assert len(listed) == 1
