@@ -91,7 +91,7 @@ async def test_cycles_endpoints_return_current_plus_last_six_previous_cycles(mon
         "hire_date": "2025-01-15",
         "payroll_cycle_start": "2025-01-15",
         "status": "active",
-        "created_at": "2026-01-01T00:00:00Z",
+        "created_at": "2025-10-01T00:00:00Z",
     }
 
     class _EmployeesCol:
@@ -135,7 +135,7 @@ async def test_build_report_scopes_to_selected_cycle_and_supports_stored_payroll
         "id": "emp-stored",
         "name": "سالم",
         "job_title": "محاسب",
-        "hire_date": "2026-01-01",
+        "hire_date": "2025-10-01",
         "payroll_cycle_start": "2026-06-01",
         "shift_start": "09:00",
         "shift_end": "17:00",
