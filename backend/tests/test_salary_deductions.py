@@ -86,7 +86,7 @@ async def test_employee_deduction_request_flow_and_limits(monkeypatch):
     monkeypatch.setenv("MONGO_URL", "mongodb://localhost:27017")
     monkeypatch.setenv("DB_NAME", "deductions_test")
 
-    from lib import adjustments as adj_lib, payroll_rules, salary_deductions
+    from lib import adjustments as adj_lib, db as db_mod, payroll_rules, salary_deductions
     from routers import me as me_router, salary_deductions as admin_router
 
     emp = {
@@ -102,7 +102,7 @@ async def test_employee_deduction_request_flow_and_limits(monkeypatch):
     }
     fake_db = _FakeDb(employees=[emp])
 
-    for mod in (salary_deductions, payroll_rules, adj_lib, me_router, admin_router):
+    for mod in (db_mod, salary_deductions, payroll_rules, adj_lib, me_router, admin_router):
         monkeypatch.setattr(mod, "db", fake_db, raising=False)
 
     monkeypatch.setattr(salary_deductions, "today_iso", lambda: "2026-06-10")
@@ -220,7 +220,7 @@ async def test_reject_and_paid_cycle_blocks_deduction(monkeypatch):
     monkeypatch.setenv("MONGO_URL", "mongodb://localhost:27017")
     monkeypatch.setenv("DB_NAME", "deductions_test_2")
 
-    from lib import adjustments as adj_lib, payroll_rules, salary_deductions
+    from lib import adjustments as adj_lib, db as db_mod, payroll_rules, salary_deductions
     from routers import me as me_router, salary_deductions as admin_router
 
     emp = {
@@ -232,7 +232,7 @@ async def test_reject_and_paid_cycle_blocks_deduction(monkeypatch):
         "hire_date": "2026-01-01",
     }
     fake_db = _FakeDb(employees=[emp])
-    for mod in (salary_deductions, payroll_rules, adj_lib, me_router, admin_router):
+    for mod in (db_mod, salary_deductions, payroll_rules, adj_lib, me_router, admin_router):
         monkeypatch.setattr(mod, "db", fake_db, raising=False)
     monkeypatch.setattr(salary_deductions, "today_iso", lambda: "2026-06-10")
     monkeypatch.setattr(me_router, "today_iso", lambda: "2026-06-10")

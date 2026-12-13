@@ -76,7 +76,7 @@ class MemoryCollection:
 class MemoryDatabase:
     COLLECTIONS = (
         "account_deletion_requests", "employees", "messages", "notifications", "attendance",
-        "attendance_archive", "leaves", "payroll", "adjustments", "employee_products",
+        "attendance_archive", "leaves", "salary_deduction_requests", "payroll", "adjustments", "employee_products",
         "sessions", "device_change_requests", "push_tokens", "web_push_subscriptions",
     )
 

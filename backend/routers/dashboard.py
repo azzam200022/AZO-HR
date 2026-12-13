@@ -26,7 +26,12 @@ async def dashboard():
     active_employees = await db.employees.count_documents({"status": "active"})
     present_today = await db.attendance.count_documents({"date": today})
     pending_leaves = await db.leaves.count_documents({"status": "pending"})
-    pending_deductions = await db.salary_deduction_requests.count_documents({"status": "pending"})
+    deduction_requests_col = getattr(db, "salary_deduction_requests", None)
+    pending_deductions = (
+        await deduction_requests_col.count_documents({"status": "pending"})
+        if deduction_requests_col is not None
+        else 0
+    )
 
     active_employee_docs = await db.employees.find({"status": "active"}).to_list(1000)
     today_attendance_docs = await db.attendance.find({"date": today}).to_list(1000)

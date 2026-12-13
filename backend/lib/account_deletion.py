@@ -160,7 +160,11 @@ async def delete_employee_data(employee: dict, *, database=None) -> None:
         "web_push_subscriptions",
         "notifications",
     ):
-        await database[collection].delete_many({"employee_id": employee_id})
+        try:
+            target_col = database[collection]
+        except KeyError:
+            continue
+        await target_col.delete_many({"employee_id": employee_id})
 
     await database.employees.delete_one({"id": employee_id})
     await database.account_deletion_requests.update_many(
