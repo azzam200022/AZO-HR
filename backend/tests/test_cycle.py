@@ -91,6 +91,7 @@ async def test_cycles_endpoints_return_current_plus_last_six_previous_cycles(mon
         "hire_date": "2025-01-15",
         "payroll_cycle_start": "2025-01-15",
         "status": "active",
+        "created_at": "2026-01-01T00:00:00Z",
     }
 
     class _EmployeesCol:
