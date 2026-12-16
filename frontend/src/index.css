@@ -200,12 +200,45 @@ html.dark [class~="bg-white"] {
   background-color: var(--card);
 }
 
+html.dark [class~="bg-white/80"] {
+  background-color: color-mix(in srgb, var(--card) 80%, transparent);
+}
+
 html.dark [class~="bg-white/85"] {
   background-color: color-mix(in srgb, var(--card) 85%, transparent);
 }
 
+html.dark [class~="bg-white/90"] {
+  background-color: color-mix(in srgb, var(--card) 90%, transparent);
+}
+
 html.dark [class~="bg-white/95"] {
   background-color: color-mix(in srgb, var(--card) 95%, transparent);
+}
+
+html.dark [class~="hover:bg-slate-50"]:hover {
+  background-color: color-mix(in srgb, var(--secondary) 60%, transparent);
+}
+
+html.dark [class~="hover:bg-slate-100"]:hover {
+  background-color: var(--secondary);
+}
+
+html.dark [class~="hover:bg-teal-50"]:hover {
+  background-color: var(--accent);
+}
+
+html.dark [class~="hover:text-slate-900"]:hover {
+  color: var(--foreground);
+}
+
+html.dark [class~="hover:text-teal-700"]:hover,
+html.dark [class~="hover:text-teal-800"]:hover {
+  color: #5eead4;
+}
+
+html.dark [class~="hover:border-teal-200"]:hover {
+  border-color: color-mix(in srgb, #14b8a6 35%, var(--border));
 }
 
 html.dark [class~="bg-slate-50"] {
