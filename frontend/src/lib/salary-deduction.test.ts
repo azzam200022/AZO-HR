@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateSalaryDeductionInput } from "./salary-deduction";
+import { resolvePortalRequestSection, validateSalaryDeductionInput } from "./salary-deduction";
 
 describe("validateSalaryDeductionInput", () => {
   it("accepts positive amounts up to available net and computes remaining balance", () => {
@@ -22,5 +22,18 @@ describe("validateSalaryDeductionInput", () => {
     const blocked = validateSalaryDeductionInput("100000", 0, false, "تم صرف الدورة");
     expect(blocked.valid).toBe(false);
     expect(blocked.error).toBe("تم صرف الدورة");
+  });
+});
+
+describe("resolvePortalRequestSection", () => {
+  it("returns null when no tab is specified so the two-card chooser is shown", () => {
+    expect(resolvePortalRequestSection(null)).toBeNull();
+    expect(resolvePortalRequestSection("")).toBeNull();
+    expect(resolvePortalRequestSection("other")).toBeNull();
+  });
+
+  it("resolves leaves and deductions sections explicitly", () => {
+    expect(resolvePortalRequestSection("leaves")).toBe("leaves");
+    expect(resolvePortalRequestSection("deductions")).toBe("deductions");
   });
 });

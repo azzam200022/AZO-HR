@@ -449,11 +449,13 @@ async def request_salary_deduction(
             status_code=409,
             detail="تم اعتماد أو صرف راتب هذه الدورة بالفعل — يمكنك التقديم مع بداية الدورة الجديدة",
         )
+    if not summary.can_request and summary.blocked_reason:
+        raise HTTPException(status_code=400, detail=summary.blocked_reason)
     if amount > summary.available_net + 1e-6:
         raise HTTPException(
             status_code=400,
             detail=(
-                f"المبلغ المطلوب يتجاوز صافي الراتب المتاح في دورتك الحالية "
+                f"المبلغ المطلوب يتجاوز صافي المستحق للأيام المكتملة في دورتك الحالية "
                 f"({summary.available_net:,.0f} د.ع)"
             ),
         )
