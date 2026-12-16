@@ -168,6 +168,7 @@ export default function Attendance() {
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["attendance"] });
     queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+    queryClient.invalidateQueries({ queryKey: ["payroll"] });
   };
 
   const addMutation = useMutation({

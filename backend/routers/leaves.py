@@ -4,6 +4,7 @@ from lib.auth import require_manager
 from lib.dates import aware
 from lib.db import db
 from lib.notify import notify_employee_event
+from lib.payroll_sync import sync_employee_cycle_range
 from models.hr import DeleteResult, LeaveCreate, LeaveRequest, LeaveUpdate
 
 router = APIRouter(prefix="/leaves", tags=["leaves"], dependencies=[Depends(require_manager)])
@@ -34,6 +35,8 @@ async def create_leave(payload: LeaveCreate):
         raise HTTPException(status_code=400, detail="تاريخ النهاية يجب أن يكون بعد تاريخ البداية أو مساوياً له")
     leave = LeaveRequest(**payload.model_dump())
     await db.leaves.insert_one(leave.model_dump())
+    if leave.status == 'approved':
+        await sync_employee_cycle_range(employee, leave.start_date, leave.end_date, database=db)
     leave_type = {"annual": "سنوية", "sick": "مرضية", "unpaid": "بدون راتب"}[leave.leave_type]
     status_label = {
         "pending": "قيد المراجعة",
@@ -66,6 +69,8 @@ async def review_leave(leave_id: str, payload: LeaveUpdate):
     if updates:
         await db.leaves.update_one({"id": leave_id}, {"$set": updates})
     fresh = await db.leaves.find_one({"id": leave_id})
+    if status_changed and (doc.get('status') == 'approved' or fresh.get('status') == 'approved'):
+        await sync_employee_cycle_range(doc['employee_id'], fresh.get('start_date'), fresh.get('end_date'), database=db)
     if status_changed or note_changed:
         employee = await db.employees.find_one({"id": doc["employee_id"]})
         if employee:
@@ -95,7 +100,15 @@ async def review_leave(leave_id: str, payload: LeaveUpdate):
 
 @router.delete("/{leave_id}", response_model=DeleteResult)
 async def delete_leave(leave_id: str):
+    doc = await db.leaves.find_one({"id": leave_id})
     result = await db.leaves.delete_one({"id": leave_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="طلب الإجازة غير موجود")
+    if doc and doc.get("status") == "approved" and doc.get("employee_id"):
+        await sync_employee_cycle_range(
+            doc["employee_id"],
+            doc.get("start_date"),
+            doc.get("end_date"),
+            database=db,
+        )
     return DeleteResult(id=leave_id, deleted=True)

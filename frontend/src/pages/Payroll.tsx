@@ -242,23 +242,23 @@ export default function Payroll() {
         amount: Number(adjustForm.amount) || 0,
         reason: adjustForm.reason,
       }),
-    onSuccess: async () => {
+    onSuccess: () => {
       setAdjustForm({ kind: "bonus", amount: "", reason: "" });
-      queryClient.invalidateQueries({ queryKey: ["adjustments"] });
-      await apiPost<GenerateResult>("/payroll/generate", { month });
-      queryClient.invalidateQueries({ queryKey: ["payroll"] });
-      toast.success("تمت إضافة البند وتحديث المسير");
+      void queryClient.invalidateQueries({ queryKey: ["adjustments"] });
+      void queryClient.invalidateQueries({ queryKey: ["payroll"] });
+      void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      toast.success("تمت إضافة البند وتحديث المسير تلقائياً");
     },
     onError: (error) => toast.error(errorText(error)),
   });
 
   const deleteAdjustMutation = useMutation({
     mutationFn: (id: string) => apiDelete<{ deleted: boolean }>(`/adjustments/${id}`),
-    onSuccess: async () => {
-      queryClient.invalidateQueries({ queryKey: ["adjustments"] });
-      await apiPost<GenerateResult>("/payroll/generate", { month });
-      queryClient.invalidateQueries({ queryKey: ["payroll"] });
-      toast.success("تم حذف البند");
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["adjustments"] });
+      void queryClient.invalidateQueries({ queryKey: ["payroll"] });
+      void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      toast.success("تم حذف البند وتحديث المسير تلقائياً");
     },
     onError: (error) => toast.error(errorText(error)),
   });
@@ -357,7 +357,7 @@ export default function Payroll() {
     <FadeIn>
       <PageHeader
         title="مسير الرواتب"
-        description={`توليد واعتماد رواتب شهر ${monthLabel(month)} — خصم الغياب والتأخير ومغادرة الموقع يُحتسب تلقائياً.`}
+        description={`تُحتسب وتُحدَّث رواتب شهر ${monthLabel(month)} تلقائياً عند أي تغيير في الدوام أو الحوافز والخصومات.`}
         testid="payroll-title"
         action={
           <div className="flex flex-wrap items-center gap-2">
