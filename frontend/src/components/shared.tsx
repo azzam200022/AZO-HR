@@ -212,6 +212,7 @@ export function LeaveReviewButtons({
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     queryClient.invalidateQueries({ queryKey: ["leaves"] });
+    queryClient.invalidateQueries({ queryKey: ["payroll"] });
     queryClient.invalidateQueries({ queryKey: ["employees", leave.employee_id, "report"] });
   };
 

@@ -3,12 +3,12 @@
 from datetime import date
 
 from lib.attendance_calendar import _shift_ended_on_date
-from lib.cycle import pay_cycle
+from lib.cycle import cycle_label, pay_cycle
 from lib.dates import aware, now_time, today_iso
 from lib.db import db
 from lib.payroll_rules import PAID_DAYS_PER_MONTH, cycle_attendance, cycle_figures, net_of
 from lib.shift import employee_shift
-from models.hr import SalaryDeductionRequest, SalaryDeductionSummary
+from models.hr import PayrollItem, SalaryDeductionRequest, SalaryDeductionSummary
 
 
 def to_deduction_model(doc: dict) -> SalaryDeductionRequest:
@@ -200,13 +200,37 @@ async def compute_salary_deduction_summary(
 
 
 async def sync_draft_payroll_cycle(employee: dict, cycle_start: str) -> None:
-    """Keep any existing draft payroll item aligned immediately after approving an advance deduction."""
-    draft = await db.payroll.find_one(
-        {"employee_id": employee["id"], "cycle_start": cycle_start, "status": "draft"}
+    """Keep open payroll cycle aligned (updating draft or creating if ungenerated) after approval."""
+    existing = await db.payroll.find_one(
+        {"employee_id": employee["id"], "cycle_start": cycle_start}
     )
-    if not draft:
+    if existing and existing.get("status") in ("pending_receipt", "paid"):
         return
     figures = await cycle_figures(employee, cycle_start)
-    merged = {**draft, **figures}
-    updates = {**figures, "net": net_of(merged)}
-    await db.payroll.update_one({"id": draft["id"]}, {"$set": updates})
+    emp_base = float(employee.get("base_salary", 0))
+    emp_allowances = float(employee.get("allowances", 0))
+    if existing:
+        allowances = (
+            float(existing.get("allowances", emp_allowances))
+            if existing.get("manual_allowances")
+            else emp_allowances
+        )
+        updates = {**figures, "base_salary": emp_base, "allowances": allowances}
+        merged = {**existing, **updates}
+        updates["net"] = net_of(merged)
+        await db.payroll.update_one({"id": existing["id"]}, {"$set": updates})
+        return
+    if employee.get("status", "active") != "active":
+        return
+    item = PayrollItem(
+        employee_id=employee["id"],
+        month=cycle_label(cycle_start),
+        base_salary=emp_base,
+        allowances=emp_allowances,
+        deductions=0.0,
+        **figures,
+    )
+    fresh = item.model_dump()
+    fresh["manual_allowances"] = False
+    fresh["net"] = net_of(fresh)
+    await db.payroll.insert_one(fresh)

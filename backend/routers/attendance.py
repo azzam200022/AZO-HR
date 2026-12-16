@@ -6,6 +6,7 @@ from lib.dates import aware, now_time, today_iso
 from lib.db import db
 from lib.geo import haversine_m
 from lib.notify import notify_employee_event
+from lib.payroll_sync import sync_employee_open_payroll
 from lib.punch import punch_in, punch_out
 from lib.shift import effective_away_minutes, employee_shift, is_working_day, late_minutes
 from models.hr import (
@@ -129,6 +130,7 @@ async def create_attendance(payload: AttendanceCreate):
         check_out=payload.check_out,
     )
     await db.attendance.insert_one(record.model_dump())
+    await sync_employee_open_payroll(employee, cycle_on=date, database=db)
     await notify_employee_event(
         kind="attendance",
         employee=employee,
@@ -146,6 +148,8 @@ async def check_in(payload: CheckPunch):
     """Manager punching a employee in on their behalf (same geofence rules)."""
     employee = await _get_employee_or_404(payload.employee_id)
     record = await punch_in(employee, payload.lat, payload.lng, notify_manager=False)
+    record_date = record.get("date") if isinstance(record, dict) else getattr(record, "date", None)
+    await sync_employee_open_payroll(employee, cycle_on=record_date or today_iso(), database=db)
     await notify_employee_event(
         kind="attendance",
         employee=employee,
@@ -159,6 +163,7 @@ async def check_in(payload: CheckPunch):
 async def check_out(payload: CheckPunch):
     employee = await _get_employee_or_404(payload.employee_id)
     doc = await punch_out(payload.employee_id, notify_manager=False)
+    await sync_employee_open_payroll(employee, cycle_on=doc.get('date', today_iso()), database=db)
     await notify_employee_event(
         kind="attendance",
         employee=employee,
@@ -179,6 +184,7 @@ async def update_attendance(record_id: str, payload: AttendanceUpdate):
     fresh = await db.attendance.find_one({"id": record_id})
     if updates:
         employee = await _get_employee_or_404(doc["employee_id"])
+        await sync_employee_open_payroll(employee, cycle_on=fresh.get("date", today_iso()), database=db)
         detail = "، ".join(
             part
             for field, label in (("check_in", "الحضور"), ("check_out", "الانصراف"))
@@ -197,7 +203,14 @@ async def update_attendance(record_id: str, payload: AttendanceUpdate):
 
 @router.delete("/{record_id}", response_model=DeleteResult)
 async def delete_attendance(record_id: str):
+    doc = await db.attendance.find_one({"id": record_id})
     result = await db.attendance.delete_one({"id": record_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="سجل الحضور غير موجود")
+    if doc and doc.get("employee_id"):
+        await sync_employee_open_payroll(
+            doc["employee_id"],
+            cycle_on=doc.get("date", today_iso()),
+            database=db,
+        )
     return DeleteResult(id=record_id, deleted=True)

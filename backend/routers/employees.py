@@ -10,6 +10,7 @@ from lib.auth import Principal, hash_password, new_access_code, require_manager
 from lib.account_deletion import delete_employee_data
 from lib.dates import aware, today_iso
 from lib.db import db, raw_db
+from lib.payroll_sync import sync_employee_open_payroll
 from lib.employee_backup import backup_http_response
 from lib.employee_photo import employee_photo_response
 from lib.face_recognition import (
@@ -107,6 +108,21 @@ async def export_employees_backup(
 @router.get("/{employee_id}", response_model=Employee)
 async def get_employee(employee_id: str):
     doc = await _get_employee_or_404(employee_id)
+    if any(
+        field in updates
+        for field in (
+            "base_salary",
+            "allowances",
+            "shift_start",
+            "shift_end",
+            "grace_minutes",
+            "work_days",
+            "hire_date",
+            "payroll_cycle_start",
+            "status",
+        )
+    ):
+        await sync_employee_open_payroll(doc, sync_profile=True, database=db)
     return _to_model(doc)
 
 
@@ -147,6 +163,7 @@ async def create_employee(payload: EmployeeCreate):
             key_pattern = (exc.details or {}).get("keyPattern", {})
             if "access_code" not in key_pattern:
                 raise
+    await sync_employee_open_payroll(employee_doc, sync_profile=True, database=db)
     return _to_model(employee_doc)
 
 

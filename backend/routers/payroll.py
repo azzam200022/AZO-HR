@@ -11,6 +11,7 @@ from lib.payroll_due import (
     payroll_item_due_fields,
 )
 from lib.payroll_rules import cycle_figures, net_of
+from lib.payroll_sync import live_payroll_doc_for_cycle
 from models.hr import (
     EmployeePayrollCycle,
     EmployeePayrollDueSummary,
@@ -85,9 +86,18 @@ async def list_payroll(month: str | None = None, employee_id: str | None = None)
         start, _end = pay_cycle(emp, reference)
         emp_docs = payroll_by_emp.get(emp["id"], [])
         doc = next((d for d in emp_docs if d.get("cycle_start") == start), None)
+        doc = await live_payroll_doc_for_cycle(
+            emp,
+            reference,
+            existing_doc=doc,
+            persist=True,
+            database=db,
+        )
         if not doc:
             continue
-        due_fields = payroll_item_due_fields(doc, emp, emp_docs, today)
+        updated_emp_docs = [d for d in emp_docs if d.get("cycle_start") != start]
+        updated_emp_docs.append(doc)
+        due_fields = payroll_item_due_fields(doc, emp, updated_emp_docs, today)
         row = {**doc, **due_fields}
         sort_key = (
             DUE_STATUS_PRIORITY.get(due_fields["due_status"], 99),
@@ -388,6 +398,15 @@ async def update_payroll(item_id: str, payload: PayrollUpdate):
             updates["payment_approved_at"] = None
             updates["paid_at"] = None
             updates["received_at"] = None
+        emp = await db.employees.find_one({"id": doc["employee_id"]})
+        if emp and updates.get("status") != "pending_receipt" and doc.get("cycle_start"):
+            figures = await cycle_figures(emp, doc["cycle_start"])
+            updates.update(figures)
+            updates["base_salary"] = float(emp.get("base_salary", doc.get("base_salary", 0)))
+        if "allowances" in updates and emp:
+            updates["manual_allowances"] = (
+                abs(float(updates["allowances"]) - float(emp.get("allowances", 0))) > 1e-6
+            )
         merged = {**doc, **updates}
         updates["net"] = net_of(merged)
         await db.payroll.update_one({"id": item_id}, {"$set": updates})

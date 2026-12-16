@@ -26,6 +26,12 @@ from lib.adjustments import cycle_adjustment_query, to_model as adjustment_model
 from lib.messaging import GROUP_THREAD, mark_thread_read, send_message, to_model as message_model
 from lib.notify import notify_manager_event
 from lib.payroll_rules import settle_cycle
+from lib.payroll_sync import (
+    FROZEN_PAYROLL_STATUSES,
+    has_live_payroll_collections,
+    live_payroll_doc_for_cycle,
+    sync_employee_open_payroll,
+)
 from lib.salary_deductions import compute_salary_deduction_summary, to_deduction_model
 from lib.punch import (
     CHECK_IN_MAX_ACCURACY_M,
@@ -279,7 +285,7 @@ async def my_check_in(payload: SelfPunch, principal: Principal = Depends(require
     )
     if payload.lat is not None or payload.lng is not None:
         require_fresh_location_timestamp(payload.location_timestamp_ms)
-    return await punch_in(
+    record = await punch_in(
         employee,
         payload.lat,
         payload.lng,
@@ -287,6 +293,9 @@ async def my_check_in(payload: SelfPunch, principal: Principal = Depends(require
         require_accuracy=True,
         max_accuracy_m=CHECK_IN_MAX_ACCURACY_M,
     )
+    record_date = record.get("date") if isinstance(record, dict) else getattr(record, "date", None)
+    await sync_employee_open_payroll(employee, cycle_on=record_date or today_iso(), database=db)
+    return record
 
 
 @router.post("/check-out", response_model=AttendanceRecord)
@@ -306,6 +315,7 @@ async def my_check_out(
         require_accuracy=True,
         max_accuracy_m=CHECK_IN_MAX_ACCURACY_M,
     )
+    await sync_employee_open_payroll(employee, cycle_on=doc.get("date", today_iso()), database=db)
     doc["created_at"] = aware(doc.get("created_at"))
     doc["check_in_at"] = aware(doc.get("check_in_at"))
     return AttendanceRecord(**doc)
@@ -323,6 +333,7 @@ async def my_presence(payload: SelfPunch, principal: Principal = Depends(require
         payload.lng,
         accuracy_m=payload.accuracy_m,
     )
+    await sync_employee_open_payroll(employee, cycle_on=doc.get("date", today_iso()), database=db)
     late = int(doc.get("late_minutes", 0))
     away = int(doc.get("away_minutes", 0))
     return PresenceStatus(
@@ -398,6 +409,8 @@ async def my_presence_batch(
         checked_out = checked_out or bool(result.get("check_out"))
         acknowledged_ids.append(sample.event_id)
 
+    if processed > 0:
+        await sync_employee_open_payroll(employee, database=db)
     return PresenceLocationBatchResult(
         acknowledged_ids=acknowledged_ids,
         processed=processed,
@@ -1057,7 +1070,7 @@ async def my_adjustments(
         employee = await _my_employee(principal)
         try:
             resolved_start, resolved_end = resolve_cycle_bounds(
-                employee, cycle=cycle, cycle_start=cycle_start
+                employee, cycle=cycle, cycle_start=cycle_start, on=today_iso()
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -1079,30 +1092,73 @@ async def my_payroll(
     principal: Principal = Depends(require_employee),
 ):
     if all and (month is not None or cycle is not None or cycle_start is not None):
-        raise HTTPException(status_code=400, detail="اختر عرض كل الدورات أو دورة/شهرًا محددًا")
+        raise HTTPException(status_code=400, detail="اختر عرض كل الدورات أو دورة/شهراً محدداً")
     if sum(x is not None for x in (month, cycle, cycle_start)) > 1:
-        raise HTTPException(status_code=400, detail="اختر دورة أو شهرًا واحدًا للمسير")
+        raise HTTPException(status_code=400, detail="اختر دورة أو شهراً واحداً للمسير")
     query = {"employee_id": principal.employee_id}
+    live_ready = has_live_payroll_collections(db)
     if all:
+        if live_ready:
+            employee = await _my_employee(principal)
+            await live_payroll_doc_for_cycle(employee, today_iso(), persist=True, database=db)
         docs = await db.payroll.find(query).sort([("cycle_start", -1), ("created_at", -1)]).to_list(200)
+        if live_ready:
+            refreshed: list[dict] = []
+            for d in docs:
+                if d.get("status") not in FROZEN_PAYROLL_STATUSES and d.get("cycle_start"):
+                    updated = await live_payroll_doc_for_cycle(
+                        employee,
+                        d["cycle_start"],
+                        existing_doc=d,
+                        persist=True,
+                        database=db,
+                    )
+                    if updated is not None:
+                        refreshed.append(updated)
+                        continue
+                refreshed.append(d)
+            docs = refreshed
     else:
         if cycle is not None or cycle_start is not None:
             employee = await _my_employee(principal)
             try:
                 resolved_start, _ = resolve_cycle_bounds(
-                    employee, cycle=cycle, cycle_start=cycle_start
+                    employee, cycle=cycle, cycle_start=cycle_start, on=today_iso()
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
-            query["cycle_start"] = resolved_start
+            if live_ready:
+                doc = await live_payroll_doc_for_cycle(
+                    employee,
+                    resolved_start,
+                    persist=True,
+                    database=db,
+                )
+                docs = [doc] if doc else []
+            else:
+                query["cycle_start"] = resolved_start
+                docs = await db.payroll.find(query).to_list(100)
         else:
-            query["month"] = month or current_month()
-        docs = await db.payroll.find(query).to_list(100)
+            target_month = month or current_month()
+            if live_ready:
+                employee = await _my_employee(principal)
+                today = today_iso()
+                ref_date = today if today.startswith(target_month) else f"{target_month}-15"
+                doc = await live_payroll_doc_for_cycle(
+                    employee,
+                    ref_date,
+                    persist=True,
+                    database=db,
+                )
+                docs = [doc] if doc else await db.payroll.find({**query, "month": target_month}).to_list(100)
+            else:
+                query["month"] = target_month
+                docs = await db.payroll.find(query).to_list(100)
     for d in docs:
         d["created_at"] = aware(d.get("created_at"))
         for field in ("payment_approved_at", "paid_at", "received_at"):
             if d.get(field) is not None:
-                d[field] = aware(d.get(field))
+                d[field] = aware(d[field])
     return [PayrollItem(**d) for d in docs]
 
 

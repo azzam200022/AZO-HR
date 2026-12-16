@@ -99,10 +99,12 @@ export default function MyAttendance() {
           ? `/me/payroll?cycle_start=${encodeURIComponent(selectedPayslipCycleStart)}`
           : "/me/payroll?cycle=current",
       ),
+    refetchInterval: 30_000,
   });
   const allPayrollQuery = useQuery({
     queryKey: ["me", "payroll", "all"],
     queryFn: () => apiGet<PayrollItem[]>("/me/payroll?all=true"),
+    refetchInterval: 30_000,
   });
 
   const me = profileQuery.data?.employee;
@@ -133,6 +135,7 @@ export default function MyAttendance() {
       apiGet<Adjustment[]>(
         `/me/adjustments?cycle_start=${encodeURIComponent(payslip!.cycle_start)}`,
       ),
+    refetchInterval: 30_000,
   });
   const payslipAdjustments = payslipAdjustmentsQuery.data ?? [];
   const payslipTotalDeductions = payslip

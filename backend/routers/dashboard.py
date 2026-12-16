@@ -5,6 +5,7 @@ from lib.auth import require_manager
 from lib.dates import aware, current_month, now_time, now_utc, past_days, today_iso
 from lib.db import db
 from lib.discipline import build_discipline_report
+from lib.payroll_sync import has_live_payroll_collections, live_payroll_doc_for_cycle
 from models.hr import (
     AbsentEmployeeSummary,
     DashboardStats,
@@ -77,6 +78,9 @@ async def dashboard():
         for row in absent_rows[:5]
     ]
 
+    if has_live_payroll_collections(db):
+        for emp in active_employee_docs:
+            await live_payroll_doc_for_cycle(emp, today, persist=True, database=db)
     items = await db.payroll.find({"month": month}).to_list(1000)
     payroll_total = sum(i.get("net", 0) for i in items)
 

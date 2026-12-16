@@ -6,6 +6,7 @@ from lib.cycle import pay_cycle
 from lib.dates import today_iso
 from lib.db import db
 from lib.notify import notify_employee_adjustment
+from lib.payroll_sync import sync_employee_open_payroll
 from models.hr import Adjustment, AdjustmentCreate, DeleteResult
 
 router = APIRouter(
@@ -58,6 +59,7 @@ async def create_adjustment(payload: AdjustmentCreate):
         cycle_end=end,
     )
     await db.adjustments.insert_one(item.model_dump())
+    await sync_employee_open_payroll(employee, cycle_on=item.cycle_start or item.date, database=db)
     await notify_employee_adjustment(employee, item.model_dump())
     return item
 
@@ -70,4 +72,10 @@ async def delete_adjustment(item_id: str):
     if doc.get("settled"):
         raise HTTPException(status_code=409, detail="لا يمكن حذف بند تمت تسويته مع راتب مدفوع")
     await db.adjustments.delete_one({"id": item_id})
+    if doc.get("employee_id"):
+        await sync_employee_open_payroll(
+            doc["employee_id"],
+            cycle_on=doc.get("cycle_start") or doc.get("date"),
+            database=db,
+        )
     return DeleteResult(id=item_id, deleted=True)

@@ -161,6 +161,7 @@ export default function Leaves() {
       queryClient.invalidateQueries({ queryKey: ["leaves"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["employees"] });
+      queryClient.invalidateQueries({ queryKey: ["payroll"] });
       toast.success("تم حذف الطلب");
     },
     onError: (error) => toast.error(errorText(error)),
