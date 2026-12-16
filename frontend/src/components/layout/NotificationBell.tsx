@@ -465,7 +465,7 @@ export default function NotificationBell({ audience }: Props) {
                       navigate("/leaves");
                     } else if (note.kind === "leave_status" && audience === "employee") {
                       setOpen(false);
-                      navigate("/me/leaves");
+                      navigate("/me/leaves?tab=leaves");
                     }
                   }}
                   className={cn(

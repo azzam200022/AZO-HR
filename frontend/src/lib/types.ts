@@ -537,6 +537,8 @@ export interface SalaryDeductionSummary {
   cycle_status: EmployeePayrollCycleStatus;
   can_request: boolean;
   blocked_reason: string;
+  completed_days: number;
+  earned_salary: number;
   base_salary: number;
   allowances: number;
   bonus_total: number;

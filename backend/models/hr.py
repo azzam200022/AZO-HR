@@ -898,6 +898,8 @@ class SalaryDeductionSummary(BaseModel):
     cycle_status: Literal["unpaid", "draft", "pending_receipt", "paid"] = "unpaid"
     can_request: bool = True
     blocked_reason: str = ""
+    completed_days: int = 0
+    earned_salary: float = 0
     base_salary: float = 0
     allowances: float = 0
     bonus_total: float = 0

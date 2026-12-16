@@ -53,3 +53,11 @@ export function validateSalaryDeductionInput(
     error: null,
   };
 }
+
+export type PortalRequestSection = "leaves" | "deductions";
+
+export function resolvePortalRequestSection(tabParam: string | null): PortalRequestSection | null {
+  if (tabParam === "leaves") return "leaves";
+  if (tabParam === "deductions") return "deductions";
+  return null;
+}
