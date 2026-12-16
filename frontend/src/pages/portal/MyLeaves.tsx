@@ -200,13 +200,6 @@ export default function MyLeaves() {
     <FadeIn>
       <PageHeader
         title="طلباتي"
-        description={
-          section === null
-            ? "اختر القسم المطلوب لتقديم ومتابعة طلبات الإجازة أو الاستقطاع من الراتب."
-            : section === "leaves"
-              ? "تقديم طلب إجازة جديدة ومتابعة رصيد الإجازات في دورتك الحالية."
-              : "طلب استقطاع مسبق من مستحقات أيامك المكتملة في دورتك الحالية."
-        }
         testid="my-leaves-title"
       />
 
