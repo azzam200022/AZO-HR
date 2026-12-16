@@ -212,14 +212,15 @@ export default function MyLeaves() {
 
       {section === null ? (
         <div
-          className="grid grid-cols-1 gap-4 sm:grid-cols-2"
+          key="chooser"
+          className="azo-section-enter grid grid-cols-1 gap-4 sm:grid-cols-2"
           data-testid="my-requests-chooser"
         >
           <button
             type="button"
             onClick={() => openSection("leaves")}
             data-testid="choose-leaves-card"
-            className="group flex min-h-44 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 text-start shadow-xs transition-all hover:border-teal-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 active:scale-[0.99] dark:border-slate-700/80 dark:bg-slate-800/85 dark:hover:border-teal-500/60 dark:hover:bg-slate-800"
+            className="group flex min-h-44 transform-gpu flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 text-start shadow-xs transition-[transform,border-color,box-shadow,background-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-teal-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 active:scale-[0.99] dark:border-slate-700/80 dark:bg-slate-800/85 dark:hover:border-teal-500/60 dark:hover:bg-slate-800"
           >
             <div>
               <div className="flex items-start justify-between gap-3">
@@ -249,7 +250,7 @@ export default function MyLeaves() {
             type="button"
             onClick={() => openSection("deductions")}
             data-testid="choose-deductions-card"
-            className="group flex min-h-44 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 text-start shadow-xs transition-all hover:border-emerald-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 active:scale-[0.99] dark:border-slate-700/80 dark:bg-slate-800/85 dark:hover:border-emerald-500/60 dark:hover:bg-slate-800"
+            className="group flex min-h-44 transform-gpu flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 text-start shadow-xs transition-[transform,border-color,box-shadow,background-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-emerald-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 active:scale-[0.99] dark:border-slate-700/80 dark:bg-slate-800/85 dark:hover:border-emerald-500/60 dark:hover:bg-slate-800"
           >
             <div>
               <div className="flex items-start justify-between gap-3">
@@ -274,7 +275,7 @@ export default function MyLeaves() {
           </button>
         </div>
       ) : (
-        <>
+        <div key={section} className="azo-section-enter">
           <div className="mb-5 flex items-center justify-between gap-3">
             <Button
               type="button"
@@ -597,7 +598,7 @@ export default function MyLeaves() {
               </CardSection>
             </div>
           )}
-        </>
+        </div>
       )}
 
       {/* Leave request dialog */}

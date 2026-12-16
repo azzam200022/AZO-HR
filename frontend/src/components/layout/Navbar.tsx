@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import EmployeeAvatar from "@/components/EmployeeAvatar";
 import { apiGet, getApiOrigin } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { prefetchRouteData } from "@/lib/prefetch";
 import { errorText } from "@/lib/format";
 import type { Employee } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -46,7 +47,7 @@ export default function Navbar() {
   const queryClient = useQueryClient();
   const isRefreshing = useIsFetching() > 0;
   const employeeProfileQuery = useQuery({
-    queryKey: ["me", "profile", session?.employee_id],
+    queryKey: ["me", "profile"],
     queryFn: () => apiGet<Employee>("/me/profile"),
     enabled: role === "employee" && Boolean(session?.employee_id),
   });
@@ -111,7 +112,7 @@ export default function Navbar() {
   }, [drawerOpen, role]);
 
   return (
-    <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/85 shadow-xs backdrop-blur-md">
+    <header className="sticky top-0 z-40 transform-gpu border-b border-slate-200/80 bg-white/90 shadow-xs backdrop-blur-sm">
       <div className="mx-auto flex min-w-0 max-w-7xl items-center gap-2 px-2.5 py-2.5 sm:gap-3 sm:px-4 sm:py-3 md:gap-6 md:px-8 max-[360px]:gap-1 max-[360px]:px-2">
         {role === "employee" ? (
           <div className="flex shrink-0 items-center gap-2.5">
@@ -184,6 +185,8 @@ export default function Navbar() {
           {role === "manager" ? (
             <NavLink
               to="/messages"
+              onPointerEnter={() => prefetchRouteData("/messages", "manager")}
+              onTouchStart={() => prefetchRouteData("/messages", "manager")}
               aria-label="الرسائل"
               title="الرسائل"
               data-testid="header-manager-messages-link"
@@ -214,6 +217,8 @@ export default function Navbar() {
           {role === "employee" && (
             <NavLink
               to="/me/messages"
+              onPointerEnter={() => prefetchRouteData("/me/messages", "employee")}
+              onTouchStart={() => prefetchRouteData("/me/messages", "employee")}
               aria-label="الرسائل"
               title="الرسائل"
               data-testid="header-messages-link"
@@ -281,13 +286,16 @@ export default function Navbar() {
               <SheetTitle className="text-lg font-extrabold text-slate-900">قائمة التنقل</SheetTitle>
               <SheetDescription>التنقل بين أقسام الإدارة.</SheetDescription>
             </SheetHeader>
-            <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="أقسام الإدارة">
+            <nav className="flex-1 space-y-1 overflow-y-auto overscroll-contain p-3" aria-label="أقسام الإدارة">
               {[...MANAGER_SIDEBAR_NAV, ...(session?.is_super_admin ? [MANAGER_ADMIN_NAV] : [])].map(({ to, label, icon: Icon, testid }) => (
                 <NavLink
                   key={to}
                   to={to}
                   end={to === "/"}
                   data-testid={testid}
+                  onPointerEnter={() => prefetchRouteData(to, "manager")}
+                  onTouchStart={() => prefetchRouteData(to, "manager")}
+                  onFocus={() => prefetchRouteData(to, "manager")}
                   onClick={() => setDrawerOpen(false)}
                   className={({ isActive }) =>
                     cn(
