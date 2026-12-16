@@ -26,6 +26,7 @@ import DeleteAccount from "@/pages/public/DeleteAccount";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { getAuthScreenState } from "@/lib/auth-screen-state";
 import { installIconClickSound } from "@/lib/icon-click-sound";
+import { warmRoleQueries } from "@/lib/prefetch";
 import StartupIntro from "@/components/StartupIntro";
 
 function Splash() {
@@ -84,6 +85,16 @@ function EmployeeOnly({ children }: { children: ReactNode }) {
 function Shell() {
   const { session, isLoading, sessionCheckUnavailable, retrySessionCheck, role } = useAuth();
   const location = useLocation();
+
+  useEffect(() => {
+    if (!role) return;
+    return warmRoleQueries(role);
+  }, [role]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }, [location.pathname]);
 
   if (location.pathname === "/privacy") return <PrivacyPolicy />;
   if (location.pathname === "/delete-account") return <DeleteAccount />;

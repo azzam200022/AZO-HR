@@ -34,7 +34,7 @@ export default function MyMessages() {
   const endRef = useRef<HTMLDivElement>(null);
 
   const profileQuery = useQuery({
-    queryKey: ["me", "profile", session?.employee_id],
+    queryKey: ["me", "profile"],
     queryFn: () => apiGet<Employee>("/me/profile"),
     enabled: Boolean(session?.employee_id),
   });

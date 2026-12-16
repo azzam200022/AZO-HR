@@ -1,5 +1,4 @@
 import { useState, type ReactNode } from "react";
-import { motion } from "motion/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -18,16 +17,7 @@ import { cn } from "@/lib/utils";
 import type { LeaveWithEmployee } from "@/lib/types";
 
 export function FadeIn({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.18, ease: "easeOut" }}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
+  return <div className={cn("azo-page-enter", className)}>{children}</div>;
 }
 
 export function PageHeader({
@@ -70,7 +60,7 @@ export function KpiCard({
   return (
     <div
       data-testid={testid}
-      className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
+      className="transform-gpu rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition-[transform,box-shadow,border-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:shadow-md"
     >
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">

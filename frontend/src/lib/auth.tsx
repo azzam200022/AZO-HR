@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiPost } from "@/lib/api";
+import { resetPrefetchCooldowns } from "@/lib/prefetch";
 import { stopBackgroundLocationTracking } from "@/lib/background-location";
 import { bindCurrentPushToken, unregisterCurrentPushToken } from "@/lib/push";
 import type { SessionInfo } from "@/lib/types";
@@ -88,6 +89,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return apiPost("/auth/logout");
     },
     onSuccess: () => {
+      resetPrefetchCooldowns();
       queryClient.clear();
       queryClient.setQueryData(["session"], { authenticated: false, role: null });
     },
