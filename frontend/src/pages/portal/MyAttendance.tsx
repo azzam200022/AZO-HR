@@ -31,7 +31,6 @@ import { resolveActiveCycleSelection, type CycleMode } from "@/lib/employee-cycl
 import {
   ATTENDANCE_STATUS_LABELS,
   EMPLOYEE_PAYROLL_STATUS_LABELS,
-  type Adjustment,
   type AttendanceRecord,
   type EmployeeCycleSummary,
   type EmployeeReport,
@@ -128,16 +127,6 @@ export default function MyAttendance() {
     : undefined;
   const todayRecord = records.find((record) => record.date === today) ?? openOvernightRecord;
   const payslip = (payrollQuery.data ?? [])[0];
-  const payslipAdjustmentsQuery = useQuery({
-    queryKey: ["me", "adjustments", payslip?.cycle_start ?? ""],
-    enabled: Boolean(payslip?.cycle_start),
-    queryFn: () =>
-      apiGet<Adjustment[]>(
-        `/me/adjustments?cycle_start=${encodeURIComponent(payslip!.cycle_start)}`,
-      ),
-    refetchInterval: 30_000,
-  });
-  const payslipAdjustments = payslipAdjustmentsQuery.data ?? [];
   const payslipTotalDeductions = payslip
     ? payslip.deductions + payslip.adjustment_deductions
     : 0;
@@ -733,7 +722,7 @@ export default function MyAttendance() {
             }
           />
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7" data-testid="payslip-breakdown">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6" data-testid="payslip-breakdown">
             <p className="col-span-full rounded-xl bg-slate-50 px-3 py-2 text-center text-[11px] text-slate-500" data-testid="payslip-cycle-range">
               دورة المسير: <span dir="ltr" className="tabular-nums">{fmtDate(payslip.cycle_start)} ← {fmtDate(payslip.cycle_end)}</span>
             </p>
@@ -744,6 +733,12 @@ export default function MyAttendance() {
             <div className="rounded-xl bg-slate-50 p-3 text-center">
               <p className="text-[11px] text-slate-500">البدلات</p>
               <p className="mt-1 text-xs font-bold tabular-nums text-slate-900">{formatIQD(payslip.allowances)}</p>
+            </div>
+            <div className="rounded-xl bg-emerald-50 p-3 text-center" data-testid="payslip-bonus-total">
+              <p className="text-[11px] text-emerald-700">الحوافز</p>
+              <p className="mt-1 text-xs font-bold tabular-nums text-emerald-800">
+                {formatIQD(payslip.bonus_total ?? 0)}
+              </p>
             </div>
             <div className="rounded-xl bg-slate-50 p-3 text-center" data-testid="payslip-deductions">
               <p className="text-[11px] text-slate-500">الاستقطاعات</p>
@@ -756,7 +751,8 @@ export default function MyAttendance() {
                 </p>
               )}
             </div>
-            <div className="rounded-xl bg-rose-50 p-3 text-center" data-testid="payslip-late-deduction">              <p className="text-[11px] text-rose-700">خصم التأخير</p>
+            <div className="rounded-xl bg-rose-50 p-3 text-center" data-testid="payslip-late-deduction">
+              <p className="text-[11px] text-rose-700">خصم التأخير</p>
               <p className="mt-1 text-xs font-bold tabular-nums text-rose-800">
                 {formatIQD(payslip.late_deduction)}
               </p>
@@ -773,11 +769,14 @@ export default function MyAttendance() {
                 {formatNumber(payslip.absence_days)} يوم
               </p>
             </div>
-            <div className="rounded-xl bg-teal-50 p-3 text-center">
-              <p className="text-[11px] text-teal-700">الصافي</p>
-              <p className="mt-1 text-sm font-bold tabular-nums text-teal-800">{formatIQD(payslip.net)}</p>
+            <div
+              className="col-span-full flex items-center justify-between gap-3 rounded-xl bg-teal-50 px-4 py-3.5"
+              data-testid="payslip-net"
+            >
+              <p className="text-xs font-semibold text-teal-700">الصافي</p>
+              <p className="text-base font-extrabold tabular-nums text-teal-800">{formatIQD(payslip.net)}</p>
             </div>
-            <div className="flex items-center justify-center">
+            <div className="col-span-full flex items-center justify-center">
               <StatusBadge
                 tone={
                   payslip.status === "paid"
@@ -790,37 +789,6 @@ export default function MyAttendance() {
                 testid="payslip-status-badge"
               />
             </div>
-            {payslipAdjustments.length > 0 && (
-              <div
-                className="col-span-full rounded-xl border border-slate-200 bg-slate-50/70 p-3"
-                data-testid="payslip-adjustments-list"
-              >
-                <p className="mb-2 text-[11px] font-semibold text-slate-600">
-                  تفاصيل الاستقطاعات والحوافز في الدورة
-                </p>
-                <div className="space-y-1.5">
-                  {payslipAdjustments.map((adj) => (
-                    <div
-                      key={adj.id}
-                      className="flex items-center justify-between gap-2 text-xs"
-                    >
-                      <span className="min-w-0 truncate text-slate-700">{adj.reason}</span>
-                      <span
-                        className={
-                          adj.kind === "deduction"
-                            ? "shrink-0 font-bold tabular-nums text-red-700"
-                            : "shrink-0 font-bold tabular-nums text-emerald-700"
-                        }
-                      >
-                        {adj.kind === "deduction" ? "−" : "+"}
-                        {formatIQD(adj.amount)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
             {payslip.status === "pending_receipt" && (
               <div
                 className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-xl bg-indigo-50 px-3 py-2.5 text-xs text-indigo-900"
