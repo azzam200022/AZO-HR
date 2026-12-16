@@ -1070,7 +1070,7 @@ async def my_adjustments(
         employee = await _my_employee(principal)
         try:
             resolved_start, resolved_end = resolve_cycle_bounds(
-                employee, cycle=cycle, cycle_start=cycle_start
+                employee, cycle=cycle, cycle_start=cycle_start, on=today_iso()
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -1123,7 +1123,7 @@ async def my_payroll(
             employee = await _my_employee(principal)
             try:
                 resolved_start, _ = resolve_cycle_bounds(
-                    employee, cycle=cycle, cycle_start=cycle_start
+                    employee, cycle=cycle, cycle_start=cycle_start, on=today_iso()
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc))

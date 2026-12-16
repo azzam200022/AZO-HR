@@ -97,7 +97,7 @@ async def test_live_payroll_updates_without_generate_for_adjustments_attendance_
     monkeypatch.setenv("MONGO_URL", "mongodb://localhost:27017")
     monkeypatch.setenv("DB_NAME", "live_payroll_sync_test")
 
-    from lib import adjustments as adj_lib, db as db_mod, payroll_rules, payroll_sync, salary_deductions
+    from lib import adjustments as adj_lib, cycle as cycle_mod, db as db_mod, payroll_rules, payroll_sync, salary_deductions
     from routers import (
         adjustments as adj_router,
         employees as emp_router,
@@ -155,7 +155,7 @@ async def test_live_payroll_updates_without_generate_for_adjustments_attendance_
     ):
         monkeypatch.setattr(mod, "db", fake, raising=False)
 
-    for mod in (payroll_sync, payroll_router, payroll_rules, salary_deductions, adj_router, me_router, sd_admin_router):
+    for mod in (cycle_mod, payroll_sync, payroll_router, payroll_rules, salary_deductions, adj_router, me_router, sd_admin_router):
         monkeypatch.setattr(mod, "today_iso", lambda: "2026-06-10", raising=False)
     monkeypatch.setattr(payroll_rules, "now_time", lambda: "17:00")
     monkeypatch.setattr(salary_deductions, "now_time", lambda: "17:00")
@@ -222,7 +222,7 @@ async def test_frozen_pending_receipt_and_paid_cycles_do_not_mutate_automaticall
     monkeypatch.setenv("MONGO_URL", "mongodb://localhost:27017")
     monkeypatch.setenv("DB_NAME", "frozen_payroll_sync_test")
 
-    from lib import db as db_mod, notify as notify_mod, payroll_rules, payroll_sync
+    from lib import cycle as cycle_mod, db as db_mod, notify as notify_mod, payroll_rules, payroll_sync
     from routers import adjustments as adj_router, employees as emp_router, me as me_router, payroll as payroll_router
 
     emp = {
@@ -250,7 +250,7 @@ async def test_frozen_pending_receipt_and_paid_cycles_do_not_mutate_automaticall
     fake = _FakeDb(employees=[emp], attendance=attendance)
     for mod in (db_mod, payroll_rules, payroll_sync, adj_router, emp_router, me_router, payroll_router, notify_mod):
         monkeypatch.setattr(mod, "db", fake, raising=False)
-    for mod in (payroll_sync, payroll_router, payroll_rules, adj_router, me_router):
+    for mod in (cycle_mod, payroll_sync, payroll_router, payroll_rules, adj_router, me_router):
         monkeypatch.setattr(mod, "today_iso", lambda: "2026-06-10", raising=False)
     monkeypatch.setattr(payroll_rules, "now_time", lambda: "17:00")
     monkeypatch.setattr(notify_mod, "send_notification", AsyncMock())
