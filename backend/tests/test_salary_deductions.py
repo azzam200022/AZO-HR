@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
-from models.hr import Principal, SalaryDeductionReview, SelfSalaryDeductionCreate
+from lib.auth import Principal
+from models.hr import SalaryDeductionReview, SelfSalaryDeductionCreate
 
 
 class _Cursor:
