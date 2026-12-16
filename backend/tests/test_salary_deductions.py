@@ -26,18 +26,21 @@ class _Collection:
     def __init__(self, docs=()):
         self.docs = [deepcopy(d) for d in docs]
 
-    @staticmethod
-    def _matches(doc, query):
-        for k, v in query.items():
-            val = doc.get(k)
-            if isinstance(v, dict):
-                if "$in" in v and val not in v["$in"]:
+    def _matches(self, doc, query):
+        for key, value in (query or {}).items():
+            if key == "$or":
+                if not any(self._matches(doc, branch) for branch in value):
                     return False
-                if "$gte" in v and (val is None or val < v["$gte"]):
+                continue
+            if isinstance(value, dict):
+                val = doc.get(key)
+                if "$in" in value and val not in value["$in"]:
                     return False
-                if "$lte" in v and (val is None or val > v["$lte"]):
+                if "$gte" in value and not ((val or "") >= value["$gte"]):
                     return False
-            elif val != v:
+                if "$lte" in value and not ((val or "") <= value["$lte"]):
+                    return False
+            elif doc.get(key) != value:
                 return False
         return True
 
@@ -366,7 +369,11 @@ async def test_reject_and_paid_cycle_blocks_deduction(monkeypatch):
         "allowances": 0,
         "hire_date": "2026-01-01",
     }
-    fake_db = _FakeDb(employees=[emp])
+    attendance = [
+        {"id": f"a2-{d}", "employee_id": "emp-2", "date": f"2026-06-{d:02d}", "check_in": "08:00", "check_out": "16:00"}
+        for d in range(1, 11)
+    ]
+    fake_db = _FakeDb(employees=[emp], attendance=attendance)
     for mod in (db_mod, salary_deductions, payroll_rules, adj_lib, me_router, admin_router):
         monkeypatch.setattr(mod, "db", fake_db, raising=False)
 
