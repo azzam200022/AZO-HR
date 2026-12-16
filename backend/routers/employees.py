@@ -9,8 +9,8 @@ from lib.cycle import CyclePeriod, cycle_label, employee_pay_cycles
 from lib.auth import Principal, hash_password, new_access_code, require_manager
 from lib.account_deletion import delete_employee_data
 from lib.dates import aware, today_iso
-from lib.db import db
-from lib.payroll_sync import sync_employee_open_payroll, raw_db
+from lib.db import db, raw_db
+from lib.payroll_sync import sync_employee_open_payroll
 from lib.employee_backup import backup_http_response
 from lib.employee_photo import employee_photo_response
 from lib.face_recognition import (

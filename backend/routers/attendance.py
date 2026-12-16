@@ -148,7 +148,8 @@ async def check_in(payload: CheckPunch):
     """Manager punching a employee in on their behalf (same geofence rules)."""
     employee = await _get_employee_or_404(payload.employee_id)
     record = await punch_in(employee, payload.lat, payload.lng, notify_manager=False)
-    await sync_employee_open_payroll(employee, cycle_on=record.date, database=db)
+    record_date = record.get("date") if isinstance(record, dict) else getattr(record, "date", None)
+    await sync_employee_open_payroll(employee, cycle_on=record_date or today_iso(), database=db)
     await notify_employee_event(
         kind="attendance",
         employee=employee,

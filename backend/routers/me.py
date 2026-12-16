@@ -293,7 +293,8 @@ async def my_check_in(payload: SelfPunch, principal: Principal = Depends(require
         require_accuracy=True,
         max_accuracy_m=CHECK_IN_MAX_ACCURACY_M,
     )
-    await sync_employee_open_payroll(employee, cycle_on=record.date, database=db)
+    record_date = record.get("date") if isinstance(record, dict) else getattr(record, "date", None)
+    await sync_employee_open_payroll(employee, cycle_on=record_date or today_iso(), database=db)
     return record
 
 
