@@ -12,6 +12,7 @@ from lib.shift import (
     employee_shift,
     is_working_day,
     late_minutes,
+    overtime_minutes_for_record,
     shift_minutes,
 )
 
@@ -110,6 +111,42 @@ async def late_summary(
     return total_late, total_away, deduction
 
 
+async def overtime_summary(
+    employee: dict,
+    on: str | None = None,
+    *,
+    attendance_docs: list[dict] | None = None,
+) -> tuple[int, float]:
+    """(overtime_minutes, overtime_bonus) over the cycle containing `on`."""
+    if not employee.get("overtime_enabled", False):
+        return 0, 0.0
+    shift_start, shift_end, _ = employee_shift(employee)
+    start, end = pay_cycle(employee, on)
+    docs = (
+        attendance_docs
+        if attendance_docs is not None
+        else await cycle_attendance(employee["id"], start, end)
+    )
+    min_minutes = max(0, int(employee.get("overtime_min_minutes") or 0))
+    work_days = employee.get("work_days")
+    total_overtime = sum(
+        overtime_minutes_for_record(
+            d,
+            shift_start,
+            shift_end,
+            min_minutes=min_minutes,
+            work_days=work_days,
+        )
+        for d in docs
+    )
+    bonus = round(
+        minute_rate(float(employee.get("base_salary", 0)), shift_start, shift_end)
+        * total_overtime,
+        2,
+    )
+    return total_overtime, bonus
+
+
 async def absence_summary(
     employee: dict,
     on: str | None = None,
@@ -171,6 +208,11 @@ async def cycle_figures(employee: dict, on: str | None = None) -> dict:
         today=today,
         now=now,
     )
+    overtime_mins, overtime_amount = await overtime_summary(
+        employee,
+        on,
+        attendance_docs=docs,
+    )
     bonus, manual_deduction = await adjustment_totals(employee, start, end)
     return {
         "cycle_start": start,
@@ -178,6 +220,8 @@ async def cycle_figures(employee: dict, on: str | None = None) -> dict:
         "late_minutes": late,
         "away_minutes": away,
         "late_deduction": late_deduction,
+        "overtime_minutes": overtime_mins,
+        "overtime_bonus": overtime_amount,
         "absence_days": absent_days,
         "absence_deduction": absence_amount,
         "bonus_total": bonus,
@@ -192,6 +236,7 @@ def net_of(item: dict) -> float:
         float(item.get("base_salary", 0))
         + float(item.get("allowances", 0))
         + float(item.get("bonus_total", 0))
+        + float(item.get("overtime_bonus", 0))
         - float(item.get("deductions", 0))
         - float(item.get("adjustment_deductions", 0))
         - float(item.get("late_deduction", 0))

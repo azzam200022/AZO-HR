@@ -242,6 +242,7 @@ async def employee_login(payload: EmployeeLogin, response: Response, request: Re
         employee_id=employee["id"],
         device_id=payload.device_id,
         tenant_id=employee.get("tenant_id", ""),
+        allow_multi_device=bool(employee.get("allow_multi_device", False)),
     )
     with tenant_scope(employee.get("tenant_id")):
         deletion_cancelled = await cancel_pending_account_deletion(employee)

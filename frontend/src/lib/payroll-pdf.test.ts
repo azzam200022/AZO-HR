@@ -198,13 +198,14 @@ describe("payroll-pdf", () => {
       "الراتب الأساسي",
       "البدلات",
       "إجمالي الحوافز",
+      "الوقت الإضافي",
       "الاستقطاعات الثابتة",
       "الخصومات الإدارية",
       "خصم التأخير وخارج الموقع",
       "خصم الغياب",
     ]);
-    expect(doc.financialRows[5]?.note).toContain("خارج الموقع");
-    expect(doc.financialRows[6]?.note).toContain("2 يوم غياب");
+    expect(doc.financialRows[6]?.note).toContain("خارج الموقع");
+    expect(doc.financialRows[7]?.note).toContain("2 يوم غياب");
     expect(doc.netSalaryText).toContain("970,937");
 
     expect(doc.adjustments).toHaveLength(2);
@@ -290,6 +291,6 @@ describe("payroll-pdf", () => {
     expect(doc.dailyRecords).toHaveLength(2);
     expect(doc.dailyRecords.every((r) => r.dateText.endsWith("/4/2026"))).toBe(true);
     expect(doc.leavesInCycle).toHaveLength(1);
-    expect(doc.financialRows[4]?.note).toBe("1 بند خصم في الدورة");
+    expect(doc.financialRows[5]?.note).toBe("1 بند خصم في الدورة");
   });
 });

@@ -722,7 +722,7 @@ export default function MyAttendance() {
             }
           />
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6" data-testid="payslip-breakdown">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" data-testid="payslip-breakdown">
             <p className="col-span-full rounded-xl bg-slate-50 px-3 py-2 text-center text-[11px] text-slate-500" data-testid="payslip-cycle-range">
               دورة المسير: <span dir="ltr" className="tabular-nums">{fmtDate(payslip.cycle_start)} ← {fmtDate(payslip.cycle_end)}</span>
             </p>
@@ -739,6 +739,17 @@ export default function MyAttendance() {
               <p className="mt-1 text-xs font-bold tabular-nums text-emerald-800">
                 {formatIQD(payslip.bonus_total ?? 0)}
               </p>
+            </div>
+            <div className="rounded-xl bg-emerald-50 p-3 text-center" data-testid="payslip-overtime-bonus">
+              <p className="text-[11px] text-emerald-700">الوقت الإضافي</p>
+              <p className="mt-1 text-xs font-bold tabular-nums text-emerald-800">
+                {formatIQD(payslip.overtime_bonus ?? 0)}
+              </p>
+              {(payslip.overtime_minutes ?? 0) > 0 && (
+                <p className="mt-0.5 text-[10px] text-emerald-600">
+                  {lateLabel(payslip.overtime_minutes ?? 0)}
+                </p>
+              )}
             </div>
             <div className="rounded-xl bg-slate-50 p-3 text-center" data-testid="payslip-deductions">
               <p className="text-[11px] text-slate-500">الاستقطاعات</p>

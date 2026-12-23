@@ -67,6 +67,9 @@ interface EmployeeForm {
   shift_end: string;
   work_days: number[];
   grace_minutes: string;
+  overtime_enabled: boolean;
+  overtime_min_minutes: string;
+  allow_multi_device: boolean;
   monthly_leave_quota: string;
   payroll_cycle_start: string;
   face_descriptor: number[] | null;
@@ -89,6 +92,9 @@ const EMPTY_FORM: EmployeeForm = {
   shift_end: "16:00",
   work_days: DEFAULT_WORK_DAYS,
   grace_minutes: "5",
+  overtime_enabled: false,
+  overtime_min_minutes: "0",
+  allow_multi_device: false,
   monthly_leave_quota: "2",
   payroll_cycle_start: "",
   face_descriptor: null,
@@ -204,6 +210,9 @@ export default function Employees() {
         allowances: Number(payload.allowances) || 0,
         monthly_leave_quota: Number(payload.monthly_leave_quota) || 0,
         grace_minutes: Number(payload.grace_minutes) || 0,
+        overtime_enabled: payload.overtime_enabled,
+        overtime_min_minutes: Math.max(0, Math.min(720, Math.floor(Number(payload.overtime_min_minutes) || 0))),
+        allow_multi_device: payload.allow_multi_device,
         payroll_cycle_start: payload.payroll_cycle_start || "",
       };
       return editing
@@ -306,6 +315,9 @@ export default function Employees() {
       shift_end: emp.shift_end,
       work_days: emp.work_days ?? DEFAULT_WORK_DAYS,
       grace_minutes: String(emp.grace_minutes),
+      overtime_enabled: Boolean(emp.overtime_enabled),
+      overtime_min_minutes: String(emp.overtime_min_minutes ?? 0),
+      allow_multi_device: Boolean(emp.allow_multi_device),
       monthly_leave_quota: String(emp.monthly_leave_quota),
       payroll_cycle_start: emp.payroll_cycle_start,
       face_descriptor: null,
@@ -338,6 +350,13 @@ export default function Employees() {
     if (form.work_days.length === 0) {
       toast.error("اختر يوم دوام واحداً على الأقل");
       return;
+    }
+    if (form.overtime_enabled) {
+      const rawMin = Number(form.overtime_min_minutes);
+      if (!Number.isInteger(rawMin) || rawMin < 0 || rawMin > 720) {
+        toast.error("الحد الأدنى للوقت الإضافي يجب أن يكون عدداً صحيحاً بين 0 و 720 دقيقة");
+        return;
+      }
     }
     saveMutation.mutate(form);
   };
@@ -978,6 +997,71 @@ export default function Employees() {
                 </SelectContent>
               </Select>
             </div>
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:col-span-2">
+              <label className="flex min-h-11 cursor-pointer items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={form.overtime_enabled}
+                  onChange={(e) =>
+                    setForm({ ...form, overtime_enabled: e.target.checked })
+                  }
+                  className="mt-1 h-4 w-4 shrink-0 accent-teal-700"
+                  data-testid="employee-overtime-enabled-input"
+                />
+                <span className="min-w-0 flex-1 space-y-0.5">
+                  <span className="block text-sm font-semibold text-slate-900">
+                    تفعيل حساب الوقت الإضافي كحافز
+                  </span>
+                  <span className="block text-[11px] leading-relaxed text-slate-500">
+                    يُحتسب الوقت الزائد بعد نهاية الدوام بنفس أجر الساعة العادية ويظهر في خانة مستقلة باسم «الوقت الإضافي».
+                  </span>
+                </span>
+              </label>
+              {form.overtime_enabled && (
+                <div className="space-y-1.5 border-t border-slate-200/80 pt-3">
+                  <Label htmlFor="emp-overtime-min">
+                    الحد الأدنى لاحتساب الوقت الزائد (دقائق)
+                  </Label>
+                  <Input
+                    id="emp-overtime-min"
+                    type="number"
+                    min={0}
+                    max={720}
+                    step={1}
+                    value={form.overtime_min_minutes}
+                    onChange={(e) =>
+                      setForm({ ...form, overtime_min_minutes: e.target.value })
+                    }
+                    className="max-w-44 bg-white"
+                    data-testid="employee-overtime-min-minutes-input"
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    لا يُحتسب الوقت الإضافي لليوم إلا إذا بلغ الوقت الزائد بعد نهاية الدوام هذا العدد من الدقائق على الأقل (0 يعني من أول دقيقة).
+                  </p>
+                </div>
+              )}
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:col-span-2">
+              <label className="flex min-h-11 cursor-pointer items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={form.allow_multi_device}
+                  onChange={(e) =>
+                    setForm({ ...form, allow_multi_device: e.target.checked })
+                  }
+                  className="mt-1 h-4 w-4 shrink-0 accent-teal-700"
+                  data-testid="employee-allow-multi-device-input"
+                />
+                <span className="min-w-0 flex-1 space-y-0.5">
+                  <span className="block text-sm font-semibold text-slate-900">
+                    السماح بالدخول من أكثر من جهاز دون موافقة
+                  </span>
+                  <span className="block text-[11px] leading-relaxed text-slate-500">
+                    يمكن لهذا الحساب تسجيل الدخول من عدة أجهزة في الوقت نفسه دون طلب موافقة الإدارة، مع بقاء الجلسات مفتوحة على جميع الأجهزة.
+                  </span>
+                </span>
+              </label>
+            </div>
           </div>
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setDialogOpen(false)} data-testid="employee-cancel-btn">
@@ -1058,6 +1142,14 @@ export default function Employees() {
                   <p className="mt-1 text-[11px] text-slate-500">
                     {workDaysLabel(reportFor.work_days)} · سماح {reportFor.grace_minutes} د
                   </p>
+                  {reportFor.overtime_enabled && (
+                    <p
+                      className="mt-1 text-[11px] font-medium text-teal-700"
+                      data-testid={`employee-overtime-summary-${reportFor.id}`}
+                    >
+                      الوقت الإضافي مفعّل (حد أدنى {reportFor.overtime_min_minutes ?? 0} د)
+                    </p>
+                  )}
                 </div>
                 <div className="rounded-xl bg-slate-50 p-3">
                   <p className="text-[11px] font-medium text-slate-500">موقع العمل</p>
@@ -1078,6 +1170,14 @@ export default function Employees() {
                       {reportFor.can_login ? "الدخول مفعّل" : "الدخول معطّل"}
                     </span>
                   </p>
+                  {reportFor.allow_multi_device && (
+                    <p
+                      className="mt-0.5 text-[11px] font-medium text-teal-700"
+                      data-testid={`employee-multi-device-summary-${reportFor.id}`}
+                    >
+                      مسموح بالدخول من أكثر من جهاز دون موافقة
+                    </p>
+                  )}
                 </div>
                 <Button
                   type="button"

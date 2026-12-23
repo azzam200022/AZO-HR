@@ -181,3 +181,49 @@ def effective_away_minutes(
     else:
         interval_end = now
     return away_minutes_at(record, interval_end, shift_start, shift_end)
+
+
+def overtime_minutes_for_record(
+    record: dict,
+    shift_start: str,
+    shift_end: str,
+    *,
+    min_minutes: int = 0,
+    work_days: list[int] | tuple[int, ...] | None = None,
+) -> int:
+    """Extra minutes worked past the scheduled shift end (supports overnight shifts).
+
+    Returns 0 when there is no check-out punch, when the day is not a scheduled workday,
+    or when the extra duration is below the employee's configured minimum threshold.
+    """
+    check_out = (record.get("check_out") or "").strip()
+    if not check_out:
+        return 0
+    work_date = (record.get("date") or "").strip()
+    if work_date and not is_working_day(work_date, work_days):
+        return 0
+    try:
+        start_m = to_minutes(shift_start)
+        scheduled_len = shift_minutes(shift_start, shift_end)
+        scheduled_end = start_m + scheduled_len
+        out_m = to_minutes(check_out)
+        check_in = (record.get("check_in") or "").strip()
+        if check_in:
+            in_m = to_minutes(check_in)
+            if is_overnight(shift_start, shift_end) and in_m < to_minutes(shift_end):
+                in_m += 24 * 60
+                out_m += 24 * 60
+            elif out_m < in_m:
+                out_m += 24 * 60
+        else:
+            if is_overnight(shift_start, shift_end) and out_m <= to_minutes(shift_end) + 12 * 60:
+                out_m += 24 * 60
+            elif out_m < start_m:
+                out_m += 24 * 60
+    except (TypeError, ValueError):
+        return 0
+    extra = out_m - scheduled_end
+    threshold = max(0, int(min_minutes or 0))
+    if extra <= 0 or extra < threshold:
+        return 0
+    return int(extra)

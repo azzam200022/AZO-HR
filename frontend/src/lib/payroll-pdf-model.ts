@@ -42,6 +42,8 @@ export interface PayrollPdfCycleSummary {
   allowances: number;
   deductions: number;
   bonus_total: number;
+  overtime_minutes?: number;
+  overtime_bonus?: number;
   adjustment_deductions: number;
   late_minutes: number;
   away_minutes: number;
@@ -174,7 +176,9 @@ export function buildPayrollPdfDocument({
     (rec) => rec.date >= cycle.cycle_start && rec.date <= cycle.cycle_end,
   );
 
-  const grossEarnings = cycle.base_salary + cycle.allowances + cycle.bonus_total;
+  const overtimeMinutes = cycle.overtime_minutes ?? 0;
+  const overtimeBonus = cycle.overtime_bonus ?? 0;
+  const grossEarnings = cycle.base_salary + cycle.allowances + cycle.bonus_total + overtimeBonus;
   const totalDeductions =
     cycle.deductions +
     cycle.adjustment_deductions +
@@ -210,6 +214,12 @@ export function buildPayrollPdfDocument({
       note: `${formatNumber(cycleAdjustments.filter((a) => a.kind === "bonus").length)} بند حافز في الدورة`,
       amountText: cycle.bonus_total > 0 ? `+${formatIQD(cycle.bonus_total)}` : formatIQD(0),
       tone: cycle.bonus_total > 0 ? "positive" : "neutral",
+    },
+    {
+      label: "الوقت الإضافي",
+      note: overtimeMinutes > 0 ? `إجمالي ${lateLabel(overtimeMinutes)} فوق الدوام` : "لا يوجد وقت إضافي",
+      amountText: overtimeBonus > 0 ? `+${formatIQD(overtimeBonus)}` : formatIQD(0),
+      tone: overtimeBonus > 0 ? "positive" : "neutral",
     },
     {
       label: "الاستقطاعات الثابتة",
