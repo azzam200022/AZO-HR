@@ -57,6 +57,9 @@ class Employee(BaseModel):
         default_factory=lambda: list(range(7)), min_length=1, max_length=7
     )
     grace_minutes: int = Field(default=5, ge=0)  # late grace window
+    overtime_enabled: bool = False  # count post-shift time as an overtime bonus
+    overtime_min_minutes: int = Field(default=0, ge=0, le=720)  # threshold before counting
+    allow_multi_device: bool = False  # allow logins from multiple devices without approval
     monthly_leave_quota: int = Field(default=2, ge=0)  # leaves allowed per hire-date cycle
     payroll_cycle_start: str = ""  # custom cycle anchor; "" = use hire_date
     access_code: str = ""  # login code issued by the manager (e.g. MW-4821)
@@ -89,6 +92,9 @@ class EmployeeCreate(BaseModel):
         default_factory=lambda: list(range(7)), min_length=1, max_length=7
     )
     grace_minutes: int = Field(default=5, ge=0)
+    overtime_enabled: bool = False
+    overtime_min_minutes: int = Field(default=0, ge=0, le=720)
+    allow_multi_device: bool = False
     monthly_leave_quota: int = Field(default=2, ge=0)
     payroll_cycle_start: str = ""
     face_descriptor: list[float] | None = None
@@ -136,6 +142,9 @@ class EmployeeUpdate(BaseModel):
     shift_end: str | None = None
     work_days: list[int] | None = Field(default=None, min_length=1, max_length=7)
     grace_minutes: int | None = Field(default=None, ge=0)
+    overtime_enabled: bool | None = None
+    overtime_min_minutes: int | None = Field(default=None, ge=0, le=720)
+    allow_multi_device: bool | None = None
     monthly_leave_quota: int | None = Field(default=None, ge=0)
     payroll_cycle_start: str | None = None
     can_login: bool | None = None
@@ -325,6 +334,8 @@ class PayrollItem(BaseModel):
     late_minutes: int = 0  # lateness billed this cycle
     away_minutes: int = 0  # minutes spent outside the work site during shifts
     late_deduction: float = Field(default=0, ge=0)  # auto deduction for the two above
+    overtime_minutes: int = 0  # post-shift extra minutes eligible for bonus
+    overtime_bonus: float = Field(default=0, ge=0)  # regular hourly rate * overtime
     absence_days: int = 0  # completed scheduled workdays with no attendance or approved leave
     absence_deduction: float = Field(default=0, ge=0)
     bonus_total: float = Field(default=0, ge=0)  # manual bonuses in this cycle
@@ -408,6 +419,8 @@ class EmployeePayrollCycle(BaseModel):
     late_minutes: int = 0
     away_minutes: int = 0
     late_deduction: float = Field(default=0, ge=0)
+    overtime_minutes: int = 0
+    overtime_bonus: float = Field(default=0, ge=0)
     absence_days: int = 0
     absence_deduction: float = Field(default=0, ge=0)
     bonus_total: float = Field(default=0, ge=0)
@@ -903,6 +916,7 @@ class SalaryDeductionSummary(BaseModel):
     base_salary: float = 0
     allowances: float = 0
     bonus_total: float = 0
+    overtime_bonus: float = 0
     late_deduction: float = 0
     absence_deduction: float = 0
     manual_deductions: float = 0

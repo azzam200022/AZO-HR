@@ -111,6 +111,7 @@ async def compute_salary_deduction_summary(
     )
     manual_deductions = float(payroll_doc.get("deductions", 0)) if payroll_doc else 0.0
     bonus_total = round(float(figures.get("bonus_total", 0)), 2)
+    overtime_bonus = round(float(figures.get("overtime_bonus", 0)), 2)
     late_deduction = round(float(figures.get("late_deduction", 0)), 2)
     absence_deduction = round(float(figures.get("absence_deduction", 0)), 2)
     adjustment_deductions = round(float(figures.get("adjustment_deductions", 0)), 2)
@@ -136,6 +137,7 @@ async def compute_salary_deduction_summary(
             0.0,
             earned_salary
             + bonus_total
+            + overtime_bonus
             - manual_deductions
             - adjustment_deductions
             - late_deduction
@@ -189,6 +191,7 @@ async def compute_salary_deduction_summary(
         base_salary=round(base_salary, 2),
         allowances=round(allowances, 2),
         bonus_total=bonus_total,
+        overtime_bonus=overtime_bonus,
         late_deduction=late_deduction,
         absence_deduction=absence_deduction,
         manual_deductions=round(manual_deductions, 2),

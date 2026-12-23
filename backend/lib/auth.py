@@ -115,6 +115,7 @@ async def create_session(
     device_id: str = "",
     user_id: str = "",
     tenant_id: str = "",
+    allow_multi_device: bool = False,
 ) -> str:
     token = secrets.token_urlsafe(32)
     now = datetime.now(timezone.utc)
@@ -130,7 +131,7 @@ async def create_session(
         "expires_at": now + timedelta(days=SESSION_TTL_DAYS),
     }
     with tenant_scope(tenant_id):
-        if role == "employee":
+        if role == "employee" and not allow_multi_device:
             employee_identity = {"role": role, "employee_id": employee_id}
             # The login is permitted only after the installation has been trusted. Once it
             # reaches this point, replace the previous session and its notification routes.
@@ -155,6 +156,8 @@ async def _require_trusted_employee_device_in_scope(employee: dict, device_id: s
     already-used account during rollout: a new installation must be approved rather
     than silently taking over an unknown legacy session.
     """
+    if employee.get("allow_multi_device", False):
+        return
     employee_id = employee["id"]
     trusted_device_id = employee.get("trusted_device_id") or ""
     if trusted_device_id == device_id:
@@ -313,8 +316,10 @@ async def _principal_from_token(token: str | None) -> Principal | None:
     if not await tenant_manager_is_active(tenant_id):
         await db.sessions.delete_one({"token": token})
         return None
-    if employee.get("trusted_device_id") and (
-        session.get("device_id") != employee["trusted_device_id"]
+    if (
+        not employee.get("allow_multi_device", False)
+        and employee.get("trusted_device_id")
+        and session.get("device_id") != employee["trusted_device_id"]
     ):
         await db.sessions.delete_one({"token": token})
         return None

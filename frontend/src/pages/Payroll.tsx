@@ -1068,7 +1068,7 @@ export default function Payroll() {
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
+                <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
                   <div className="rounded-lg bg-white px-2.5 py-2">
                     <span className="block text-[11px] text-slate-500">الأساسي</span>
                     <span className="font-bold tabular-nums text-slate-900">
@@ -1081,6 +1081,17 @@ export default function Payroll() {
                       {formatIQD(selectedCycle.allowances + selectedCycle.bonus_total)}
                     </span>
                   </div>
+                  <div className="rounded-lg bg-white px-2.5 py-2" data-testid="pay-cycle-overtime-bonus">
+                    <span className="block text-[11px] text-slate-500">الوقت الإضافي</span>
+                    <span className="font-bold tabular-nums text-emerald-700">
+                      {formatIQD(selectedCycle.overtime_bonus ?? 0)}
+                    </span>
+                    {(selectedCycle.overtime_minutes ?? 0) > 0 && (
+                      <span className="block text-[10px] text-emerald-600">
+                        {lateLabel(selectedCycle.overtime_minutes ?? 0)}
+                      </span>
+                    )}
+                  </div>
                   <div className="rounded-lg bg-white px-2.5 py-2">
                     <span className="block text-[11px] text-slate-500">الاستقطاعات والخصومات</span>
                     <span className="font-bold tabular-nums text-rose-700">
@@ -1092,7 +1103,7 @@ export default function Payroll() {
                       )}
                     </span>
                   </div>
-                  <div className="col-span-2 rounded-lg bg-teal-50 px-3 py-2 sm:col-span-3">
+                  <div className="col-span-2 rounded-lg bg-teal-50 px-3 py-2 sm:col-span-4">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-teal-800">الصافي للدورة</span>
                       <span className="text-sm font-bold tabular-nums text-teal-900" data-testid="pay-cycle-net">
@@ -1390,6 +1401,22 @@ export default function Payroll() {
                       : "—"}
                   </p>
                 </div>
+                <div
+                  className="rounded-xl border border-slate-200 bg-white p-3"
+                  data-testid="payroll-details-overtime-bonus"
+                >
+                  <p className="text-[11px] text-slate-500">الوقت الإضافي</p>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-emerald-700">
+                    {(activeDetailsItem.overtime_bonus ?? 0) > 0
+                      ? `+${formatIQD(activeDetailsItem.overtime_bonus ?? 0)}`
+                      : "—"}
+                  </p>
+                  {(activeDetailsItem.overtime_minutes ?? 0) > 0 && (
+                    <p className="mt-0.5 text-[10px] text-emerald-600">
+                      {lateLabel(activeDetailsItem.overtime_minutes ?? 0)}
+                    </p>
+                  )}
+                </div>
                 <div className="rounded-xl border border-slate-200 bg-white p-3">
                   <p className="text-[11px] text-slate-500">خصومات إدارية</p>
                   <p className="mt-1 text-sm font-bold tabular-nums text-rose-700">
@@ -1398,9 +1425,9 @@ export default function Payroll() {
                       : "—"}
                   </p>
                 </div>
-                <div className="rounded-xl border border-teal-200 bg-teal-50/70 p-3">
-                  <p className="text-[11px] font-medium text-teal-700">الصافي النهائي</p>
-                  <p className="mt-1 text-sm font-bold tabular-nums text-teal-900">
+                <div className="col-span-2 flex items-center justify-between rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3 sm:col-span-3">
+                  <p className="text-xs font-semibold text-teal-700">الصافي النهائي</p>
+                  <p className="text-base font-extrabold tabular-nums text-teal-900">
                     {formatIQD(activeDetailsItem.net)}
                   </p>
                 </div>

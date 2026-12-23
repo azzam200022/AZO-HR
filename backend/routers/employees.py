@@ -108,21 +108,6 @@ async def export_employees_backup(
 @router.get("/{employee_id}", response_model=Employee)
 async def get_employee(employee_id: str):
     doc = await _get_employee_or_404(employee_id)
-    if any(
-        field in updates
-        for field in (
-            "base_salary",
-            "allowances",
-            "shift_start",
-            "shift_end",
-            "grace_minutes",
-            "work_days",
-            "hire_date",
-            "payroll_cycle_start",
-            "status",
-        )
-    ):
-        await sync_employee_open_payroll(doc, sync_profile=True, database=db)
     return _to_model(doc)
 
 
@@ -273,6 +258,23 @@ async def update_employee(employee_id: str, payload: EmployeeUpdate):
         if result.matched_count == 0:
             raise HTTPException(status_code=404, detail="الموظف غير موجود")
     doc = await _get_employee_or_404(employee_id)
+    if any(
+        field in updates
+        for field in (
+            "base_salary",
+            "allowances",
+            "shift_start",
+            "shift_end",
+            "grace_minutes",
+            "overtime_enabled",
+            "overtime_min_minutes",
+            "work_days",
+            "hire_date",
+            "payroll_cycle_start",
+            "status",
+        )
+    ):
+        await sync_employee_open_payroll(doc, sync_profile=True, database=db)
     return _to_model(doc)
 
 

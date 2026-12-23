@@ -27,6 +27,9 @@ export interface Employee {
   grace_minutes: number; // late grace window
   monthly_leave_quota: number; // leaves allowed per hire-date cycle
   payroll_cycle_start: string; // custom cycle anchor; "" = use hire_date
+  overtime_enabled?: boolean;
+  overtime_min_minutes?: number;
+  allow_multi_device?: boolean;
   access_code: string; // login code issued by the manager
   can_login: boolean;
   created_at: string;
@@ -245,6 +248,8 @@ export interface PayrollItem {
   absence_days: number;
   absence_deduction: number; // one base-salary day per absent workday
   bonus_total: number; // manual bonuses inside the cycle
+  overtime_minutes?: number; // extra post-shift minutes eligible for bonus
+  overtime_bonus?: number; // bonus for overtime at regular hourly rate
   adjustment_deductions: number; // manual deductions inside the cycle
   cycle_start: string;
   cycle_end: string;
@@ -301,6 +306,8 @@ export interface EmployeePayrollCycle {
   absence_days: number;
   absence_deduction: number;
   bonus_total: number;
+  overtime_minutes?: number;
+  overtime_bonus?: number;
   adjustment_deductions: number;
   archived_days: number;
   net: number;
@@ -542,6 +549,7 @@ export interface SalaryDeductionSummary {
   base_salary: number;
   allowances: number;
   bonus_total: number;
+  overtime_bonus?: number;
   late_deduction: number;
   absence_deduction: number;
   manual_deductions: number;
